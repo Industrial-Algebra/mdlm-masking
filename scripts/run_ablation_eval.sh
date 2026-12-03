@@ -12,7 +12,10 @@
 # once both cells report "training complete".
 set -euo pipefail
 cd "$(dirname "$0")/.."
-REMOTE=lucien@169.254.47.57
+# The node that ran the uniform cell (hyperion-proto in the originating lab, over
+# its QSFP link). Deliberately NOT a default: this file is public provenance.
+#   REMOTE=<user>@<host> scripts/run_ablation_eval.sh
+REMOTE="${REMOTE:?set REMOTE=<user>@<host> -- the node that ran the uniform cell}"
 GATED=artifacts/generated/ablation-gated-bidir-1.5b/checkpoint
 UNIFORM_LOCAL=artifacts/generated/ablation-uniform-bidir-1.5b/checkpoint
 UNIFORM_REMOTE=working/industrial-algebra/Quantizon/artifacts/generated/ablation-uniform-bidir-1.5b/checkpoint

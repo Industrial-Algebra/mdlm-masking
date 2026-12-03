@@ -1,0 +1,80 @@
+{
+  "record_type": "retrospective-run-provenance",
+  "constructed_utc": "2026-12-03",
+  "why_retrospective": "The matched ablation ran 2026-07-27 before run_ablation_cell.sh wrote ablation-manifest.json (that writer was added afterwards). This record was assembled on 2026-12-03 from artifacts that survived, each cited under 'evidence'. Nothing here is recalled; anything not evidenced is listed under 'gaps'.",
+  "ablation_cell": "ablation-uniform-bidir-1.5b",
+  "only_difference_vs_sibling": "--no-bayesian-mask (mask gate OFF; uniform token masking)",
+  "base_model": "Qwen/Qwen2-1.5B-Instruct",
+  "attention": "bidirectional",
+  "dataset": {
+    "name": "allenai/c4",
+    "config": "en",
+    "split": "train",
+    "local_file": "examples/datasets/c4-en-1m.jsonl",
+    "records_loaded": 999504,
+    "regenerate_with": "scripts/make_c4_subset.py",
+    "file_sha256": "sha256:a8c917f3507c6240a70ee63aeff9928391ade0f97b89f1f38245199ea297626c"
+  },
+  "training": {
+    "max_steps": 100000,
+    "learning_rate": 1e-05,
+    "weight_decay": 0.01,
+    "warmup_steps": 100,
+    "batch_size": 4,
+    "effective_batch": 4,
+    "max_length": 256,
+    "mask_ratio": 0.15,
+    "mask_schedule": "cosine",
+    "seed": 42,
+    "grad_clip_norm": 1.0
+  },
+  "checkpoint": {
+    "written_utc": "2026-07-27T10:15:44Z",
+    "model_config": {
+      "dtype": "bfloat16",
+      "hidden_size": 1536,
+      "max_position_embeddings": 32768,
+      "model_type": "qwen2",
+      "num_hidden_layers": 28,
+      "vocab_size": 151647
+    },
+    "scheduler": {
+      "type": "OneCycleLR (cosine, three_phase=False)",
+      "total_steps": 100000,
+      "steps_completed": 100000,
+      "last_epoch": 99999,
+      "base_lrs": [
+        4.0000000000000003e-07
+      ],
+      "schedule_phases": [
+        {
+          "end_step": 9999.0,
+          "start_lr": "initial_lr",
+          "end_lr": "max_lr",
+          "start_momentum": "max_momentum",
+          "end_momentum": "base_momentum"
+        },
+        {
+          "end_step": 99999,
+          "start_lr": "max_lr",
+          "end_lr": "min_lr",
+          "start_momentum": "base_momentum",
+          "end_momentum": "max_momentum"
+        }
+      ]
+    }
+  },
+  "host": "hyperion-proto (checkpoint rsync -az to great-attractor; mtime preserved)",
+  "evidence": [
+    "artifacts/generated/ablation-uniform-bidir-1.5b/checkpoint/scheduler.pt (identical profile to the gated cell: 100000 steps completed)",
+    "artifacts/generated/ablation-uniform-bidir-1.5b/checkpoint/config.json (identical architecture to the gated cell)",
+    "artifacts/generated/ablation-uniform-bidir-1.5b/checkpoint/model.safetensors mtime 2026-07-27T10:15:44Z, 2.5 minutes after the gated cell's (2026-07-27T10:13:12Z); preserved by rsync -a from hyperion-proto",
+    "scripts/run_ablation_cell.sh (launch contract: uniform cell = gated cell + --no-bayesian-mask)",
+    "reports/elbo-uniform.json, reports/generative-eval.json, reports/ablation-eval-ar-uniform.json (the cell's evaluation outputs)"
+  ],
+  "gaps": [
+    "NO training-time config, summary, metrics, or log were retained for this cell (they stayed on hyperion-proto); the hyperparameters under 'training' are the launch contract's, corroborated by the scheduler state, not a trainer-serialized record.",
+    "Dataset identity rests on the launch contract (same file path); no log line evidences the load for this cell.",
+    "Gate state is not serialized in any training-time artifact (the trainer did not record it). It is established by the launch contract, not by the run record: scripts/run_ablation_cell.sh passes --no-bayesian-mask for the uniform cell and nothing for the gated cell; the gate has been ON by default since the flag was introduced (Quantizon d5fb59d, 2026-05-27); the launch script (cf19645, 2026-07-26) landed the day before the runs. The two cells' results differ (the paper's subject), which corroborates that the gate differed, but is not a record of the flag itself."
+  ]
+}

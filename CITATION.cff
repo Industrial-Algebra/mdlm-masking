@@ -1,10 +1,16 @@
 cff-version: 1.2.0
-message: "If you use this code, please cite the associated paper."
+message: >-
+  If you use this code, please cite the associated paper.
+  Code in this repository: Apache-2.0. Paper: CC-BY-4.0 (Zenodo).
 title: "Don't Mask That Period: Structural-Frequency Masking for Causal Masked Diffusion Language Models"
 version: "2.0.0"
 date-released: "2026-11-25"
 repository-code: "https://github.com/Industrial-Algebra/mdlm-masking"
 license: Apache-2.0
+identifiers:
+  - type: doi
+    value: "10.5281/zenodo.24518382"
+    description: "Zenodo version record v2.0.0 of the paper (2026-11-25, CC-BY-4.0)"
 preferred-citation:
   type: article
   title: "Don't Mask That Period: Structural-Frequency Masking for Causal Masked Diffusion Language Models"
