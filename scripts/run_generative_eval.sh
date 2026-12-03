@@ -2,15 +2,16 @@
 # Metric C (the paper's primary evidence), end to end: sample both ablation
 # checkpoints on the 40-prompt gold-answered set, then score.
 #
-# PROTOCOL (recovered 2026-12-03 by a settings grid; reproduces the v2 record
-# exactly in bf16 -- gated 0.950 / uniform 0.125 gold-match, 0.025 / 0.825 collapse):
+# PROTOCOL (recovered 2026-12-03 by a settings grid, reports/generative-grid.json; reproduces
+# the v2 record's SCORES in bf16 -- gated 0.950 / uniform 0.125 gold-match, 0.025 / 0.825
+# collapse; the v2 generations themselves are not token-identical, mean length 3.2 vs
+# 3.475, so the historical command is not established):
 #   greedy decoding, left-to-right sequential unmasking, early stopping,
 #   --max-new-tokens 8, --num-steps 16.
-# The generation budget is PART OF THE PROTOCOL: with the sampler's default of 64
-# the denoising trajectory changes (more masked positions in context) and gated
-# gold-match falls to 0.725. The result is invariant to --num-steps 8/16/32 and to
-# --max-new-tokens 3/4/8. The v2 generations were produced with these settings but
-# the command was never recorded; this script is that record.
+# The generation budget is PART OF THE PROTOCOL: the score is 0.950 for budgets 3/4/8 at
+# 8/16/32 steps and for 16 at 16/32 steps, but at the sampler's default of 64 the denoising
+# trajectory changes (more masked positions in context) and gated gold-match is 0.70-0.775.
+# The v2 command was never recorded; this script is that record.
 #
 # DTYPE=float32 is the reference for new numbers. The bidirectional forward of these
 # checkpoints is numerically UNSTABLE in bf16 (identical input -> token CE differing by

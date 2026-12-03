@@ -141,6 +141,28 @@ def draw_times(n, rng):
     return sample_times([rng.random() for _ in range(n)], "unbiased")
 
 
+def example_time_grid(seed, ex_idx, samples, estimator):
+    """The time grid for ONE example: systematic (stratified) draws from the estimator's
+    proposal, jittered per example, mapped through sample_times.
+
+    Drawn per example, never shared: a grid shared by every example contributes a common
+    error that the across-example standard error cannot see (v2 drew 100 times once; for
+    seed 1337 the shared linear grid put a constant-CE unbiased estimate at 0.940, a -6%
+    error that the across-example SE reported as +-0.001). Stratified so that one
+    example's integration error is O(1/samples) rather than O(1/sqrt(samples)).
+
+    unbiased: u ~ U(0,1) stratified, then t = u^2 ~ Beta(1/2,1)  (equal-probability strata in t)
+    capped:   u ~ U(0,1) stratified, t = u ~ U(0,1)
+    (systematic sampling FROM THE PROPOSAL: stratify the uniform u, then map; stratifying t
+    directly would sample the unbiased estimator from the wrong density -- mean 4/3.)
+    """
+    rng = random.Random(f"{seed}-tgrid-{ex_idx}")
+    if estimator not in ("unbiased", "capped"):
+        raise ValueError(f"unknown estimator: {estimator!r}")
+    u = [(i + rng.random()) / samples for i in range(samples)]
+    return sample_times(u, estimator)
+
+
 def sample_weight(alpha_f, ap_f, oma_f, t, estimator, w_cap):
     """Per-sample multiplier applied to the masked-CE sum.
 
@@ -328,28 +350,28 @@ def main():
             n_ctx = len(whole)
         encoded.append((whole, n_ctx))
 
-    rng_t = random.Random(f"{args.seed}-tgrid")
-    u = [rng_t.random() for _ in range(args.samples)]
-    # paired design: both estimators consume the SAME u-draws; only the map u -> t differs.
-    # sample_times is the single production path (floored) -- the tests exercise it too.
-    samples = sample_times(u, args.estimator)
+    # Per-example STRATIFIED time grids (never a grid shared across examples: its error
+    # would be common to every example and invisible to the across-example SE).
+    # Paired design: both schedules consume the SAME per-example draws; only u -> t differs.
+    grids = [example_time_grid(args.seed, i, args.samples, args.estimator) for i in range(len(encoded))]
 
     results = {"checkpoint": args.checkpoint, "label": args.label, "samples": args.samples,
                "t_min": args.t_min, "w_cap": w_cap, "seed": args.seed, "n_examples": len(encoded),
-               "dtype": args.dtype,
+               "dtype": args.dtype, "time_grid": "per-example, stratified (systematic jittered)",
                **meta,
                "schedules": {}}
 
     for sched in schedules:
         alpha_f, ap_f, oma_f = SCHEDULES[sched]
-        mp_vec = torch.tensor([mask_prob(alpha_f, ap_f, oma_f, t) for t in samples])      # [S]
-        w_vec = torch.tensor([sample_weight(alpha_f, ap_f, oma_f, t, args.estimator, w_cap) for t in samples])
         t0 = time.time()
         tot_nelbo = 0.0
         tot_tokens = 0
         tot_masked = 0
         per_tok = []
         for ex_idx, (whole, n_ctx) in enumerate(encoded):
+            samples = grids[ex_idx]
+            mp_vec = torch.tensor([mask_prob(alpha_f, ap_f, oma_f, t) for t in samples])      # [S]
+            w_vec = torch.tensor([sample_weight(alpha_f, ap_f, oma_f, t, args.estimator, w_cap) for t in samples])
             nelbo_cont, K, n_masked = elbo_for_example(model, whole, n_ctx, mp_vec, w_vec, args.seed, ex_idx)
             tot_nelbo += nelbo_cont
             tot_tokens += K

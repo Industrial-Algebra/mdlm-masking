@@ -259,5 +259,52 @@ class NelboPerSample(unittest.TestCase):
         self.assertEqual(out.tolist(), [28.0])  # 2 * (5 + 9); the 7 is unmasked
 
 
+class TimeGridPerExample(unittest.TestCase):
+    """R3-F2: a time grid drawn once and shared by all examples contributes a common
+    error that the across-example standard error cannot see (for seed 1337 the shared
+    linear grid put a constant-CE unbiased estimate at 0.940 -- a -6% error reported
+    as +-0.001). Grids are therefore drawn PER EXAMPLE and STRATIFIED."""
+
+    S = 100
+
+    def _stat(self, times, estimator, sched="linear"):
+        a, ap, oma = m.SCHEDULES[sched]
+        cap = 20.0 if estimator == "capped" else None
+        return sum(m.sample_weight(a, ap, oma, t, estimator, cap) * m.mask_prob(a, ap, oma, t)
+                   for t in times) / len(times)
+
+    def test_per_example_grids_average_to_the_target(self):
+        for est, target in (("unbiased", 1.0), ("capped", 0.975)):
+            stats = [self._stat(m.example_time_grid(1337, i, self.S, est), est) for i in range(200)]
+            mean = sum(stats) / len(stats)
+            sd = (sum((s - mean) ** 2 for s in stats) / len(stats)) ** 0.5
+            self.assertLess(abs(mean - target), 0.01, (est, mean))
+            self.assertLess(sd, 0.03, (est, sd))
+
+    def test_the_shared_unstratified_grid_was_the_problem(self):
+        # the v2 construction: one unstratified grid for every example, seed 1337
+        rng = random.Random("1337-tgrid")
+        shared = m.sample_times([rng.random() for _ in range(self.S)], "unbiased")
+        self.assertGreater(abs(self._stat(shared, "unbiased") - 1.0), 0.03)
+
+    def test_grids_are_stratified_and_example_specific(self):
+        g0 = m.example_time_grid(1337, 0, self.S, "unbiased")
+        g1 = m.example_time_grid(1337, 1, self.S, "unbiased")
+        self.assertNotEqual(g0, g1)
+        # systematic in u (the strata are equal-probability in the PROPOSAL, i.e. t = u^2 is
+        # Beta(1/2,1) for the unbiased map), so the even-spread check is on u = sqrt(t)
+        s = sorted(x ** 0.5 for x in g0)
+        gaps = [b - a for a, b in zip(s, s[1:])]
+        self.assertLess(max(gaps), 3.0 / self.S)  # systematic, jittered: no big holes
+        self.assertEqual(len(g0), self.S)
+        # the per-example grid is reproducible from (seed, example index) alone
+        self.assertEqual(g0, m.example_time_grid(1337, 0, self.S, "unbiased"))
+
+    def test_capped_grids_are_stratified_too(self):
+        g = m.example_time_grid(1337, 7, self.S, "capped")
+        s = sorted(g)
+        self.assertLess(max(b - a for a, b in zip(s, s[1:])), 3.0 / self.S)
+
+
 if __name__ == "__main__":
     unittest.main()

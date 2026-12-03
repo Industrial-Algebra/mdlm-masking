@@ -1,7 +1,7 @@
 {
   "prompts_file": "/home/lucien/working/industrial-algebra/Quantizon/examples/datasets/eval/factual-gold.jsonl",
   "n_prompts": 40,
-  "judge": null,
+  "judge": "Qwen/Qwen2-1.5B-Instruct",
   "gated": {
     "n": 40,
     "gold_match": 0.975,
@@ -42,7 +42,8 @@
       }
     },
     "mean_tokens": 3.1,
-    "mean_latency_ms": 147.03599729109555
+    "oracle_ppl": 25.195854139266007,
+    "mean_latency_ms": 145.39579807315022
   },
   "uniform": {
     "n": 40,
@@ -84,6 +85,7 @@
       }
     },
     "mean_tokens": 1.325,
-    "mean_latency_ms": 70.30005145352334
+    "oracle_ppl": 637.9554817971448,
+    "mean_latency_ms": 69.62618806865066
   }
 }

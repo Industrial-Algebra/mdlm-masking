@@ -117,23 +117,34 @@ ablation checkpoints (see *Checkpoints and run records* below):
    drops gated gold-match to 0.725); the v2 command was never recorded, and this driver is
    now that record. Committed: `artifacts/evaluation/generative-eval.json` (the v2 record:
    gated 0.950 gold-match vs uniform 0.125; uniform emits a bare "." on 82.5% of prompts),
-   `generative-eval-bf16.json` (its exact reproduction), `generative-eval-float32.json`
+   `generative-eval-bf16.json` (reproducing its headline and per-category scores — not
+   token-for-token; see erratum 7), `generative-eval-float32.json`
    (the precision reference: gated 0.975, uniform 0.125), and the generations behind both.
 2. **Metric B: diffusion-native NELBO.**
    `scripts/run_ablation_elbo.sh` drives `scripts/mdlm_elbo_eval.py` (conditional MDLM
    NELBO over LAMBADA with paired deterministic masks). Committed results:
    `artifacts/evaluation/elbo-{gated,uniform}.json`. **Estimator note:** those two files
    were produced with the weight-capped estimator (`t_min=0.05`, `w_cap=20`). Its bias is
-   *low* and **model-dependent** — exactly 2.5% of the NELBO for single-token
-   continuations (the dominant LAMBADA case), at most about 2.5% for any length — so it
-   is **not an upper bound on the NLL**, contrary to the v2.0.0 paper text. It is also
-   not a common factor across the two cells, and not schedule-invariant (under the cap
-   the linear and quadratic schedules target different quantities). What does hold: the
-   bias is bounded by ~2.5% of the NELBO per cell, so the published 0.61-nat gap exceeds
-   the worst-case differential bias (≈ 0.18 nats). `mdlm_elbo_eval.py` now defaults to an
-   unbiased importance-sampled estimator (`--estimator unbiased`: `E[estimate] = NELBO`,
-   finite variance, standard error reported). The NELBO is an upper bound on the NLL; a
-   finite-sample *estimate* of it is not a certified bound. Pass
+   *low* and **model-dependent**: exactly 2.5% of the NELBO for single-token continuations
+   (the dominant LAMBADA case) and larger for longer ones — the cap's loss falls on
+   sparsely-masked patterns, whose mass moves to small `t` as the continuation lengthens
+   (single-mask patterns lose 4.9% at two tokens, 7.3% at three, 21.6% at ten, while fully
+   masked patterns lose < 0.1%). So it is **not an upper bound on the NLL**, contrary to
+   the v2.0.0 paper text; **not a common factor across the two cells** (the loss depends on
+   how each model's cross-entropy is distributed over co-masking patterns — two tokens with
+   single-mask CE 100 and double-mask CE 0.01 lose 4.9%, not 2.5%); and **not
+   schedule-invariant** under the cap (the linear and quadratic schedules target different
+   quantities). No unconditional bound on the *differential* bias exists, so the v2 scores
+   do not by themselves certify the ranking; the unbiased re-evaluation does.
+   `mdlm_elbo_eval.py` now defaults to an unbiased importance-sampled estimator
+   (`--estimator unbiased`: `E[estimate] = NELBO`, finite variance). The NELBO is an upper
+   bound on the NLL; a finite-sample *estimate* of it is not a certified bound.
+   **Standard errors:** v2 drew the 100 sampling times once and shared them across all
+   5153 examples, so the across-example standard errors omit the time grid's own
+   integration error — a common factor of several percent (for seed 1337 the shared linear
+   grid puts a constant-CE estimate at 0.940 with the unbiased estimator, 0.967 with the
+   capped one). The evaluator now draws a stratified grid *per example*, so the
+   across-example standard error is the total Monte Carlo error. Pass
    `--estimator capped --t-min 0.05 --samples 100` to reproduce the committed numbers.
    `scripts/test_mdlm_elbo_eval.py` pins all of these properties. **Precision note:** the v2
    numbers were also computed in bf16, in which these checkpoints' bidirectional forward is
@@ -183,10 +194,10 @@ next revision. The code and records in this repository are the corrected stateme
    the weight-capped estimator, whose expectation for a single-token continuation is
    0.975 × NLL — below the NLL, hence not a bound. The unbiased estimator now shipped
    as the default estimates a genuine bound; corrected numbers will accompany the
-   revision. The cap's bias is bounded by ~2.5% of the NELBO per cell, so the published
-   0.61-nat gap exceeds the worst-case differential bias (≈ 0.18 nats): the ranking
-   survives, but the gap and its z-score will shift, and it is *not* preserved by a
-   common factor.
+   revision. The cap's bias is exactly 2.5% of the NELBO for single-token continuations and
+   larger for longer ones, and it is *not* a common factor across the two cells, so the v2
+   scores do not by themselves certify the ranking — the unbiased re-evaluation does. The
+   gap and its z-score will shift.
 2. **§3.1 "Checkpoints, configs, and run manifests are committed with the evaluation
    [artifacts]."** Exactly one of the three is committed for one cell: the gated cell's
    config and summary. No training-time manifest exists for either run, and the
@@ -205,16 +216,35 @@ next revision. The code and records in this repository are the corrected stateme
    same NELBO and the check is meaningful; the re-evaluation is run that way.
 6. **Metric B's absolute numbers were computed in bf16** (the paper states the training
    precision, bfloat16, and is silent on evaluation precision). In bf16 these checkpoints'
-   *bidirectional* forward is numerically unstable: the identical input yields token
-   cross-entropies differing by tens of percent across attention kernels and batch shapes,
-   while fp32 is invariant (one masked token: 6.287 in fp32; 4.21–6.97 in bf16 depending on
-   configuration). Over 60 LAMBADA examples this shifts the capped NELBO by −4.5% (gated)
-   and +0.6% (uniform). The causal path (metric D's AR scores) is stable in bf16, and
-   metric C's headline is robust (fp32: gated 0.975, uniform 0.125).
+   *bidirectional* forward is numerically unstable — for one fixed masked input
+   (`scripts/precision_probe.py`; results in `artifacts/evaluation/precision-probe/`) the
+   token cross-entropy ranges over 4.33–6.90 (gated) and 1.78–10.04 (uniform) across
+   attention kernels and batch shapes, where fp32 gives 6.306 and 13.94 invariantly.
+   Per-example NELBO errors of −52%…+164% mostly cancel in aggregate: over 60 LAMBADA
+   examples fp32 shifts the capped NELBO by −5.2% (gated) and +0.8% (uniform) — opposite
+   directions. The causal forward varies by at most ~4% in bf16 (metric D's AR scores),
+   and metric C's headline is robust (fp32: gated 0.975, uniform 0.125).
 7. **Metric C's generation budget (`--max-new-tokens 8`) is part of the protocol** but is
-   stated nowhere in the paper; the v2 generations were unreproducible from the repository
-   until `scripts/run_generative_eval.sh` recorded it. With the sampler's default budget the
-   gated gold-match is 0.725, not 0.950.
+   stated nowhere in the paper. The v2 command was never recorded and its generation files
+   were not kept, so the v2 record was unreproducible from the repository. With
+   `--max-new-tokens 8 --num-steps 16` the headline and per-category scores are reproduced
+   (`artifacts/evaluation/generative-eval-bf16.json`), but the generations are *not*
+   token-identical (mean length 3.2 vs 3.475 gated, 1.325 vs 1.375 uniform), so the
+   historical invocation is not established (a budget of 16 with ≥ 16 steps gives mean
+   length 3.5 — probably what v2 used). The score is 0.950 for every budget in {3, 4, 8}
+   at 8/16/32 steps and for 16 at 16/32 steps (0.700 at 8 steps); at the sampler's default
+   of 64 it is 0.70–0.775 depending on steps, with mean lengths of 13–25 tokens
+   (`artifacts/evaluation/generative-grid.json`, from `scripts/generative_grid.py`).
+8. **The standard errors understate the Monte Carlo error.** v2 drew its 100 sampling
+   times once and shared them across all examples, so the per-example bootstrap SEs omit
+   the time grid's integration error, which is common to every example. With the v2
+   estimator and seed the shared grid shifts a constant-CE estimate by −0.9% (linear) and
+   +2.0% (quadratic); across seeds its SD is 1.5% and 5.7%. Read the paper's SEs as
+   across-example dispersion, not total error.
+9. **Capital prompts: 12, not 8.** Table 1's caption ("8/8 capital-city prompts") and §5.1
+   ("all eight capital prompts") contradict the per-category line in the same section
+   (capitals n = 12). The gold set has 12 capital prompts; uniform emits a bare period on
+   12/12.
 
 ## The Finding
 
