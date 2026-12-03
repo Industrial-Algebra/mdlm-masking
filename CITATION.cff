@@ -1,15 +1,25 @@
 cff-version: 1.2.0
 message: "If you use this code, please cite the associated paper."
-title: "Don't Mask That Period: Min-Based Bayesian Gating for Causal Masked Diffusion Language Models"
-version: "0.1.0"
-date-released: 2026-06-30
+title: "Don't Mask That Period: Structural-Frequency Masking for Causal Masked Diffusion Language Models"
+version: "2.0.0"
+date-released: "2026-11-25"
 repository-code: "https://github.com/Industrial-Algebra/mdlm-masking"
 license: Apache-2.0
+preferred-citation:
+  type: article
+  title: "Don't Mask That Period: Structural-Frequency Masking for Causal Masked Diffusion Language Models"
+  authors:
+    - family-names: "Cobb"
+      given-names: "Justin Elliott"
+  year: 2026
+  doi: "10.5281/zenodo.24508859"
 authors:
-  - family-names: "Industrial Algebra"
+  - family-names: "Cobb"
+    given-names: "Justin Elliott"
 keywords:
   - "masked diffusion"
   - "language model"
   - "block diffusion"
-  - "Bayesian masking"
+  - "structural-frequency masking"
   - "causal MDLM"
+  - "evaluation methodology"

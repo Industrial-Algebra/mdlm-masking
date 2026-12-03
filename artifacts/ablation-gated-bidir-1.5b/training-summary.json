@@ -1,0 +1,63 @@
+{
+  "trainer": "mdlm_trainer",
+  "model": "Qwen/Qwen2-1.5B-Instruct",
+  "dataset": "allenai/c4",
+  "epochs": 3,
+  "global_steps": 99999,
+  "total_masked_tokens": 2874384,
+  "final_mean_loss": 3.123980746948583,
+  "best_loss": 3.123980746948583,
+  "output_dir": "artifacts/generated/ablation-gated-bidir-1.5b",
+  "config": {
+    "model": "Qwen/Qwen2-1.5B-Instruct",
+    "dataset_name": "allenai/c4",
+    "dataset_config": "en",
+    "dataset_split": "train",
+    "epochs": 3,
+    "batch_size": 4,
+    "mask_ratio": 0.15,
+    "mask_schedule": "cosine",
+    "max_length": 256,
+    "learning_rate": 1e-05,
+    "weight_decay": 0.01,
+    "grad_clip_norm": 1.0,
+    "warmup_steps": 100,
+    "max_steps": 100000,
+    "seed": 42,
+    "output_dir": "artifacts/generated/ablation-gated-bidir-1.5b"
+  },
+  "epoch_metrics": [
+    {
+      "epoch": 1,
+      "train_mean_loss": 4.407787863879844,
+      "train_steps": 33333,
+      "train_masked_tokens": 954787,
+      "learning_rate": 8.431129830154136e-06
+    },
+    {
+      "epoch": 2,
+      "train_mean_loss": 3.1304610845791077,
+      "train_steps": 33333,
+      "train_masked_tokens": 958175,
+      "learning_rate": 3.0195756720995743e-06
+    },
+    {
+      "epoch": 3,
+      "train_mean_loss": 3.123980746948583,
+      "train_steps": 33333,
+      "train_masked_tokens": 961422,
+      "learning_rate": 4.0000000000000004e-11
+    }
+  ],
+  "notes": [
+    "MDLM absorbing-state diffusion fine-tuning checkpoint.",
+    "Trained to predict masked tokens with bidirectional attention.",
+    "Use scripts/mdlm_sampler.py for iterative diffusion sampling."
+  ],
+  "registered_artifact": {
+    "artifact_id": "artifact.qwen-qwen2-1-5b-instruct.mdlm-phase2",
+    "manifest_path": "/home/lucien/working/industrial-algebra/Quantizon/artifacts/manifests/generated/artifact-qwen-qwen2-1-5b-instruct-mdlm-phase2.json",
+    "interface_path": "artifacts/generated/ablation-gated-bidir-1.5b/quantizon-artifact-interface.json",
+    "evaluation_profile": "mdlm_checkpoint"
+  }
+}

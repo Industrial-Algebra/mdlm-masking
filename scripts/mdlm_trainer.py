@@ -279,6 +279,14 @@ def collate_batch(
             token_ids, effective_mask_ratio, mask_token_id, rng,
             skip_token_ids, token_weights,
         )
+        valid_positions = [p for p in positions
+                           if p < attention_mask[b].sum().item()]
+        for p in positions:
+            corrupted_ids[b, p] = mask_token_id
+        for p in valid_positions:
+            label_ids[b, p] = token_ids[p]
+
+    return {"input_ids": corrupted_ids, "attention_mask": attention_mask, "labels": label_ids}
 
 
 def collate_batch_blocks(
@@ -623,7 +631,9 @@ def train(args: argparse.Namespace) -> None:
 
     # Pre-compute token IDs to skip during masking (punctuation, special tokens)
     skip_token_ids = build_skip_token_ids(tokenizer)
-    # Pre-compute inverse-frequency weights for Bayesian min-gate masking
+    # Pre-compute inverse-frequency weights for the structural-frequency
+    # product gate (v2 paper naming; v1 called this the "Bayesian min-gate" —
+    # the flag name --bayesian-mask is retained for command compatibility)
     token_weights = build_token_weights(
         tokenizer, getattr(args, 'local_dataset', None), len(tokenizer),
     )
@@ -949,7 +959,9 @@ def parse_args() -> argparse.Namespace:
                         choices=["fixed", "cosine"],
                         help="mask schedule: fixed ratio or cosine noise schedule (default: cosine)")
     parser.add_argument("--max-length", type=int, default=256)
-    parser.add_argument("--learning-rate", type=float, default=1e-4)
+    parser.add_argument("--learning-rate", type=float, default=1e-5,
+        help="Learning rate (default 1e-5, the published ablation protocol;"
+             " the earlier 1e-4 default was a pre-protocol footgun)")
     parser.add_argument("--weight-decay", type=float, default=0.01)
     parser.add_argument("--grad-clip-norm", type=float, default=1.0)
     parser.add_argument("--warmup-steps", type=int, default=100)

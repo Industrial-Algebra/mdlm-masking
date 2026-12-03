@@ -1,0 +1,40 @@
+{"prompt": "The capital of France is", "gold": "Paris", "category": "capital"}
+{"prompt": "The capital of Germany is", "gold": "Berlin", "category": "capital"}
+{"prompt": "The capital of Japan is", "gold": "Tokyo", "category": "capital"}
+{"prompt": "The capital of Italy is", "gold": "Rome", "category": "capital"}
+{"prompt": "The capital of Spain is", "gold": "Madrid", "category": "capital"}
+{"prompt": "The capital of Egypt is", "gold": "Cairo", "category": "capital"}
+{"prompt": "The capital of Russia is", "gold": "Moscow", "category": "capital"}
+{"prompt": "The capital of Canada is", "gold": "Ottawa", "category": "capital"}
+{"prompt": "The capital of Australia is", "gold": "Canberra", "category": "capital"}
+{"prompt": "The capital of Greece is", "gold": "Athens", "category": "capital"}
+{"prompt": "The capital of China is", "gold": "Beijing", "category": "capital"}
+{"prompt": "The capital of India is", "gold": "Delhi", "category": "capital"}
+{"prompt": "The chemical formula for water is", "gold": "H2O", "category": "chemistry"}
+{"prompt": "The chemical symbol for gold is", "gold": "Au", "category": "chemistry"}
+{"prompt": "The chemical symbol for sodium is", "gold": "Na", "category": "chemistry"}
+{"prompt": "The element with the chemical symbol Fe is", "gold": "iron", "category": "chemistry"}
+{"prompt": "The element with the chemical symbol Ag is", "gold": "silver", "category": "chemistry"}
+{"prompt": "The chemical formula for table salt is", "gold": "NaCl", "category": "chemistry"}
+{"prompt": "The chemical formula for carbon dioxide is", "gold": "CO2", "category": "chemistry"}
+{"prompt": "The largest planet in the solar system is", "gold": "Jupiter", "category": "astronomy"}
+{"prompt": "The closest star to Earth is", "gold": "Sun", "category": "astronomy"}
+{"prompt": "The planet known as the Red Planet is", "gold": "Mars", "category": "astronomy"}
+{"prompt": "The planet famous for its rings is", "gold": "Saturn", "category": "astronomy"}
+{"prompt": "The smallest planet in the solar system is", "gold": "Mercury", "category": "astronomy"}
+{"prompt": "Earth's natural satellite is the", "gold": "Moon", "category": "astronomy"}
+{"prompt": "The currency of Japan is", "gold": "yen", "category": "currency"}
+{"prompt": "The currency of the United Kingdom is", "gold": "pound", "category": "currency"}
+{"prompt": "The currency of the United States is", "gold": "dollar", "category": "currency"}
+{"prompt": "The currency used in most of Europe is", "gold": "euro", "category": "currency"}
+{"prompt": "The currency of Switzerland is", "gold": "franc", "category": "currency"}
+{"prompt": "The tallest mountain in the world is", "gold": "Everest", "category": "geography"}
+{"prompt": "The largest ocean on Earth is", "gold": "Pacific", "category": "geography"}
+{"prompt": "The largest country by area is", "gold": "Russia", "category": "geography"}
+{"prompt": "The coldest continent is", "gold": "Antarctica", "category": "geography"}
+{"prompt": "The largest desert in the world is", "gold": "Sahara", "category": "geography"}
+{"prompt": "The primary language spoken in Brazil is", "gold": "Portuguese", "category": "language"}
+{"prompt": "The author of Romeo and Juliet is", "gold": "Shakespeare", "category": "arts"}
+{"prompt": "The author of the theory of relativity is", "gold": "Einstein", "category": "arts"}
+{"prompt": "The painter of the Mona Lisa is", "gold": "Vinci", "category": "arts"}
+{"prompt": "The powerhouse of the cell is the", "gold": "mitochondria", "category": "science"}
