@@ -433,11 +433,23 @@ def block_sample_with_critic(
     }
 
 
-def load_checkpoint(checkpoint_path: str, device: torch.device) -> tuple[Any, Any]:
-    """Load model and tokenizer from a saved checkpoint directory."""
+_DTYPE = {"bf16": torch.bfloat16, "float32": torch.float32}
+
+
+def load_checkpoint(checkpoint_path: str, device: torch.device, dtype: torch.dtype | None = None) -> tuple[Any, Any]:
+    """Load model and tokenizer from a saved checkpoint directory.
+
+    dtype=None keeps the checkpoint's stored dtype (bf16 for the paper's runs).
+    NOTE (2026-12-03): in bf16 this model's BIDIRECTIONAL forward is numerically
+    unstable -- the same masked input gives token CEs differing by tens of percent
+    across attention kernels and batch shapes -- while fp32 is kernel- and batch-
+    invariant. Pass --dtype float32 for evaluations that are about the model rather
+    than about a bf16 kernel path. The causal path is stable in bf16.
+    """
     tokenizer = AutoTokenizer.from_pretrained(checkpoint_path, trust_remote_code=True)
+    kwargs = {"torch_dtype": dtype} if dtype is not None else {}
     model = AutoModelForCausalLM.from_pretrained(
-        checkpoint_path, trust_remote_code=True, attn_implementation="eager",
+        checkpoint_path, trust_remote_code=True, attn_implementation="eager", **kwargs,
     )
     model.to(device)
     model.eval()
@@ -491,6 +503,9 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--checkpoint", required=True,
                         help="path to saved MDLM checkpoint directory")
+    parser.add_argument("--dtype", choices=["bf16", "float32"], default=None,
+                        help="model dtype (default: the checkpoint's stored dtype). float32 is "
+                             "kernel/batch-invariant for the bidirectional forward; bf16 is not.")
     parser.add_argument("--prompt", default="The capital of France is")
     parser.add_argument("--prompts-file",
                         help="JSONL file with prompts (for batch sampling)")
@@ -518,7 +533,7 @@ def main() -> None:
     )
     print(f"device: {device}")
 
-    model, tokenizer = load_checkpoint(args.checkpoint, device)
+    model, tokenizer = load_checkpoint(args.checkpoint, device, _DTYPE[args.dtype] if args.dtype else None)
     if tokenizer.mask_token_id is None:
         if MASK_TOKEN_TEXT in tokenizer.get_vocab():
             tokenizer.mask_token_id = tokenizer.convert_tokens_to_ids(MASK_TOKEN_TEXT)

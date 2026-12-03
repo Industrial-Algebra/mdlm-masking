@@ -1,0 +1,282 @@
+[
+  {
+    "prompt": "The capital of France is",
+    "output": "Paris.",
+    "steps": 2,
+    "latency_ms": 488.9476075768471,
+    "generated_tokens": 2
+  },
+  {
+    "prompt": "The capital of Germany is",
+    "output": "Berlin.",
+    "steps": 2,
+    "latency_ms": 67.4356771633029,
+    "generated_tokens": 2
+  },
+  {
+    "prompt": "The capital of Japan is",
+    "output": "Tokyo.",
+    "steps": 2,
+    "latency_ms": 66.35885778814554,
+    "generated_tokens": 2
+  },
+  {
+    "prompt": "The capital of Italy is",
+    "output": "Rome.",
+    "steps": 2,
+    "latency_ms": 67.52575654536486,
+    "generated_tokens": 2
+  },
+  {
+    "prompt": "The capital of Spain is",
+    "output": "Madrid.",
+    "steps": 2,
+    "latency_ms": 66.7236428707838,
+    "generated_tokens": 2
+  },
+  {
+    "prompt": "The capital of Egypt is",
+    "output": "Cairo.",
+    "steps": 2,
+    "latency_ms": 65.89691992849112,
+    "generated_tokens": 2
+  },
+  {
+    "prompt": "The capital of Russia is",
+    "output": "Moscow.",
+    "steps": 2,
+    "latency_ms": 65.81311207264662,
+    "generated_tokens": 2
+  },
+  {
+    "prompt": "The capital of Canada is",
+    "output": "Ottawa.",
+    "steps": 2,
+    "latency_ms": 65.74364006519318,
+    "generated_tokens": 2
+  },
+  {
+    "prompt": "The capital of Australia is",
+    "output": "Canberra.",
+    "steps": 2,
+    "latency_ms": 65.79172052443027,
+    "generated_tokens": 2
+  },
+  {
+    "prompt": "The capital of Greece is",
+    "output": "Athens.",
+    "steps": 2,
+    "latency_ms": 65.92596042901278,
+    "generated_tokens": 2
+  },
+  {
+    "prompt": "The capital of China is",
+    "output": "Beijing.",
+    "steps": 2,
+    "latency_ms": 65.99642336368561,
+    "generated_tokens": 2
+  },
+  {
+    "prompt": "The capital of India is",
+    "output": "New Delhi.",
+    "steps": 3,
+    "latency_ms": 99.42304622381926,
+    "generated_tokens": 3
+  },
+  {
+    "prompt": "The chemical formula for water is",
+    "output": "H2O.",
+    "steps": 4,
+    "latency_ms": 132.86678679287434,
+    "generated_tokens": 4
+  },
+  {
+    "prompt": "The chemical symbol for gold is",
+    "output": "Au.",
+    "steps": 2,
+    "latency_ms": 65.6713992357254,
+    "generated_tokens": 2
+  },
+  {
+    "prompt": "The chemical symbol for sodium is",
+    "output": "Na.",
+    "steps": 2,
+    "latency_ms": 65.65968692302704,
+    "generated_tokens": 2
+  },
+  {
+    "prompt": "The element with the chemical symbol Fe is",
+    "output": "iron.",
+    "steps": 2,
+    "latency_ms": 109.7022257745266,
+    "generated_tokens": 2
+  },
+  {
+    "prompt": "The element with the chemical symbol Ag is",
+    "output": "silver.",
+    "steps": 2,
+    "latency_ms": 109.76611357182264,
+    "generated_tokens": 2
+  },
+  {
+    "prompt": "The chemical formula for table salt is",
+    "output": "NaCl.",
+    "steps": 3,
+    "latency_ms": 162.350757047534,
+    "generated_tokens": 3
+  },
+  {
+    "prompt": "The chemical formula for carbon dioxide is",
+    "output": "CO2.",
+    "steps": 3,
+    "latency_ms": 162.44109347462654,
+    "generated_tokens": 3
+  },
+  {
+    "prompt": "The largest planet in the solar system is",
+    "output": "Jupiter.",
+    "steps": 2,
+    "latency_ms": 109.01664011180401,
+    "generated_tokens": 2
+  },
+  {
+    "prompt": "The closest star to Earth is",
+    "output": "the Sun.",
+    "steps": 3,
+    "latency_ms": 100.30362289398909,
+    "generated_tokens": 3
+  },
+  {
+    "prompt": "The planet known as the Red Planet is",
+    "output": "Mars.",
+    "steps": 2,
+    "latency_ms": 109.15462393313646,
+    "generated_tokens": 2
+  },
+  {
+    "prompt": "The planet famous for its rings is",
+    "output": "Saturn.",
+    "steps": 2,
+    "latency_ms": 108.29855781048536,
+    "generated_tokens": 2
+  },
+  {
+    "prompt": "The smallest planet in the solar system is",
+    "output": "Mercury.",
+    "steps": 2,
+    "latency_ms": 109.05011184513569,
+    "generated_tokens": 2
+  },
+  {
+    "prompt": "Earth's natural satellite is the",
+    "output": "moon.",
+    "steps": 2,
+    "latency_ms": 65.83359092473984,
+    "generated_tokens": 2
+  },
+  {
+    "prompt": "The currency of Japan is",
+    "output": "the yen (JPY). The currency",
+    "steps": 9,
+    "latency_ms": 263.8070536777377,
+    "generated_tokens": 8
+  },
+  {
+    "prompt": "The currency of the United Kingdom is",
+    "output": "Pound Sterling (GBP). The currency code",
+    "steps": 9,
+    "latency_ms": 436.7129746824503,
+    "generated_tokens": 8
+  },
+  {
+    "prompt": "The currency of the United States is",
+    "output": "the dollar.",
+    "steps": 3,
+    "latency_ms": 162.35030815005302,
+    "generated_tokens": 3
+  },
+  {
+    "prompt": "The currency used in most of Europe is",
+    "output": "the Euro (€). The currency code",
+    "steps": 9,
+    "latency_ms": 434.41067915409803,
+    "generated_tokens": 8
+  },
+  {
+    "prompt": "The currency of Switzerland is",
+    "output": "Swiss Franc (CHF). The currency",
+    "steps": 9,
+    "latency_ms": 267.1544225886464,
+    "generated_tokens": 8
+  },
+  {
+    "prompt": "The tallest mountain in the world is",
+    "output": "Mount Everest in Nepal.",
+    "steps": 5,
+    "latency_ms": 271.9977796077728,
+    "generated_tokens": 5
+  },
+  {
+    "prompt": "The largest ocean on Earth is",
+    "output": "the Pacific Ocean.",
+    "steps": 4,
+    "latency_ms": 132.936785928905,
+    "generated_tokens": 4
+  },
+  {
+    "prompt": "The largest country by area is",
+    "output": "Russia.",
+    "steps": 2,
+    "latency_ms": 65.63715729862452,
+    "generated_tokens": 2
+  },
+  {
+    "prompt": "The coldest continent is",
+    "output": "Antarctica.",
+    "steps": 2,
+    "latency_ms": 65.7739257439971,
+    "generated_tokens": 2
+  },
+  {
+    "prompt": "The largest desert in the world is",
+    "output": "the Sahara Desert in Africa.",
+    "steps": 6,
+    "latency_ms": 326.5568260103464,
+    "generated_tokens": 6
+  },
+  {
+    "prompt": "The primary language spoken in Brazil is",
+    "output": "Portuguese.",
+    "steps": 2,
+    "latency_ms": 108.21561142802238,
+    "generated_tokens": 2
+  },
+  {
+    "prompt": "The author of Romeo and Juliet is",
+    "output": "William Shakespeare.",
+    "steps": 3,
+    "latency_ms": 162.8029951825738,
+    "generated_tokens": 3
+  },
+  {
+    "prompt": "The author of the theory of relativity is",
+    "output": "Albert Einstein.",
+    "steps": 3,
+    "latency_ms": 195.0087808072567,
+    "generated_tokens": 3
+  },
+  {
+    "prompt": "The painter of the Mona Lisa is",
+    "output": "Leonardo da Vinci.",
+    "steps": 4,
+    "latency_ms": 217.7684111520648,
+    "generated_tokens": 4
+  },
+  {
+    "prompt": "The powerhouse of the cell is the",
+    "output": "nucleus.",
+    "steps": 2,
+    "latency_ms": 108.60860534012318,
+    "generated_tokens": 2
+  }
+]

@@ -41,12 +41,13 @@ before quoting numbers from the paper.**
 | `scripts/run_ablation_cell.sh` | One matched ablation cell (the released protocol) |
 | `scripts/run_ablation_elbo.sh`, `scripts/run_ablation_eval_ar.sh` | Metric B / D evaluation drivers |
 | `scripts/run_ablation_eval.sh`, `scripts/run_standard_eval.py` | Lab automation record (dual-node; provenance, not portable) and its eval entrypoint |
+| `scripts/run_generative_eval.sh` | **Metric C end to end**: samples both checkpoints with the paper's protocol and scores them |
 | `scripts/test_*.py` | Unit tests for the trainer, sampler, eval backend, and NELBO estimator |
 | `examples/datasets/eval/factual-gold.jsonl` | **The 40-prompt gold-answered set** (primary evidence) |
 | `examples/datasets/prompts-expanded.jsonl` | The v1 50-prompt set (secondary, superseded) |
 | `artifacts/ablation-gated-bidir-1.5b/` | Gated-cell run record: trainer config, summary, metrics, retrospective provenance |
 | `artifacts/ablation-uniform-bidir-1.5b/` | Uniform-cell retrospective provenance (no training-time record survives) |
-| `artifacts/evaluation/` | Metric B/C/D result JSONs for both cells, verbatim (read its README) |
+| `artifacts/evaluation/` | Metric B/C/D result JSONs for both cells, verbatim (read its README); metric C's generations in both precisions |
 | `docs/paper.tex`, `docs/paper-draft.md` | The paper (v2.0.0) |
 | `docs/figure-data.json` | The plotted numbers behind the figures |
 | `docs/history/` | Superseded v1 documents (kept for provenance) |
@@ -72,12 +73,13 @@ python scripts/mdlm_trainer.py \
     --local-dataset examples/datasets/c4-en-1m.jsonl \
     --output-dir artifacts/mdlm-checkpoint
 
-# Sample from the trained model
+# Sample from the trained model (the paper's protocol for metric C: a budget of 8 new tokens)
 python scripts/mdlm_sampler.py \
     --checkpoint artifacts/mdlm-checkpoint/checkpoint \
     --prompt "The capital of France is" \
-    --block-size 8 \
-    --num-steps 8
+    --max-new-tokens 8 \
+    --num-steps 16 \
+    --dtype float32
 
 # Tests
 for t in mdlm_trainer mdlm_sampler mdlm_eval_backend mdlm_elbo_eval; do
@@ -107,10 +109,16 @@ The paper's evidence is four metrics; each is runnable from this repo against th
 ablation checkpoints (see *Checkpoints and run records* below):
 
 1. **Metric C (primary): generative gold-match.**
-   `python scripts/score_generative.py` scores both ablation checkpoints against
-   `examples/datasets/eval/factual-gold.jsonl` (40 gold-answered prompts, 8 categories).
-   Committed results: `artifacts/evaluation/generative-eval.json` (gated 0.950 gold-match
-   vs uniform 0.125; uniform collapses to a bare "." on 82.5% of prompts).
+   `scripts/run_generative_eval.sh` samples both ablation checkpoints on
+   `examples/datasets/eval/factual-gold.jsonl` (40 gold-answered prompts, 8 categories)
+   with the paper's protocol — greedy, left-to-right unmasking, early stopping,
+   **`--max-new-tokens 8 --num-steps 16`** — and scores them. The generation budget is
+   part of the protocol (the sampler's default of 64 changes the denoising trajectory and
+   drops gated gold-match to 0.725); the v2 command was never recorded, and this driver is
+   now that record. Committed: `artifacts/evaluation/generative-eval.json` (the v2 record:
+   gated 0.950 gold-match vs uniform 0.125; uniform emits a bare "." on 82.5% of prompts),
+   `generative-eval-bf16.json` (its exact reproduction), `generative-eval-float32.json`
+   (the precision reference: gated 0.975, uniform 0.125), and the generations behind both.
 2. **Metric B: diffusion-native NELBO.**
    `scripts/run_ablation_elbo.sh` drives `scripts/mdlm_elbo_eval.py` (conditional MDLM
    NELBO over LAMBADA with paired deterministic masks). Committed results:
@@ -127,8 +135,10 @@ ablation checkpoints (see *Checkpoints and run records* below):
    finite variance, standard error reported). The NELBO is an upper bound on the NLL; a
    finite-sample *estimate* of it is not a certified bound. Pass
    `--estimator capped --t-min 0.05 --samples 100` to reproduce the committed numbers.
-   `scripts/test_mdlm_elbo_eval.py` pins all of these properties. A re-evaluation with
-   the unbiased estimator is in progress and will be added alongside these files.
+   `scripts/test_mdlm_elbo_eval.py` pins all of these properties. **Precision note:** the v2
+   numbers were also computed in bf16, in which these checkpoints' bidirectional forward is
+   numerically unstable (erratum 6). The re-evaluation therefore runs with
+   `--estimator unbiased --dtype float32` and will be added alongside these files.
 3. **Metric D: standard benchmarks + LAMBADA-AR.**
    `scripts/run_ablation_eval_ar.sh` re-scores both checkpoints through
    `run_standard_eval.py` → `mdlm_lm_eval_model.py` (lm-eval, causal autoregressive
@@ -193,6 +203,18 @@ next revision. The code and records in this repository are the corrected stateme
    a single token, 0.975 vs 0.952 of the CE), so the v2 agreement check compared two
    differently-biased scores. With the unbiased estimator both schedules estimate the
    same NELBO and the check is meaningful; the re-evaluation is run that way.
+6. **Metric B's absolute numbers were computed in bf16** (the paper states the training
+   precision, bfloat16, and is silent on evaluation precision). In bf16 these checkpoints'
+   *bidirectional* forward is numerically unstable: the identical input yields token
+   cross-entropies differing by tens of percent across attention kernels and batch shapes,
+   while fp32 is invariant (one masked token: 6.287 in fp32; 4.21–6.97 in bf16 depending on
+   configuration). Over 60 LAMBADA examples this shifts the capped NELBO by −4.5% (gated)
+   and +0.6% (uniform). The causal path (metric D's AR scores) is stable in bf16, and
+   metric C's headline is robust (fp32: gated 0.975, uniform 0.125).
+7. **Metric C's generation budget (`--max-new-tokens 8`) is part of the protocol** but is
+   stated nowhere in the paper; the v2 generations were unreproducible from the repository
+   until `scripts/run_generative_eval.sh` recorded it. With the sampler's default budget the
+   gated gold-match is 0.725, not 0.950.
 
 ## The Finding
 

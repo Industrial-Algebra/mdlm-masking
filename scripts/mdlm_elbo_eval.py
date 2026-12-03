@@ -292,6 +292,11 @@ def main():
                          "but is biased LOW (model-dependent) and is NOT an upper bound")
     ap.add_argument("--seed", type=int, default=1337)
     ap.add_argument("--device", default="cuda")
+    ap.add_argument("--dtype", choices=["bf16", "float32"], default="bf16",
+                    help="model dtype. bf16 = the v2 regime. WARNING: in bf16 this model's "
+                         "BIDIRECTIONAL forward is numerically unstable (same input, token CE "
+                         "differing by tens of percent across attention kernels and batch shapes); "
+                         "float32 is kernel/batch-invariant and is the reference for new numbers.")
     ap.add_argument("--batch-schedule", action="store_true", help="also run quad schedule (invariance check)")
     ap.add_argument("--output", required=True)
     args = ap.parse_args()
@@ -305,8 +310,11 @@ def main():
     model = MDLMEvalLM(
         checkpoint=args.checkpoint, device=args.device, batch_size=1,
         scoring="pl", attn_implementation="sdpa",
- )
-    print(f"[elbo] mask_token_id={model.mask_token_id} pad={model.pad_token_id} bidir={model.bidirectional}", flush=True)
+    )
+    if args.dtype == "float32":
+        model.model.to(torch.float32)
+    print(f"[elbo] mask_token_id={model.mask_token_id} pad={model.pad_token_id} bidir={model.bidirectional} "
+          f"dtype={next(model.model.parameters()).dtype}", flush=True)
 
     data = load_lambada(args.limit)
     print(f"[elbo] {len(data)} LAMBADA examples; samples={args.samples}; estimator={args.estimator}"
@@ -328,6 +336,7 @@ def main():
 
     results = {"checkpoint": args.checkpoint, "label": args.label, "samples": args.samples,
                "t_min": args.t_min, "w_cap": w_cap, "seed": args.seed, "n_examples": len(encoded),
+               "dtype": args.dtype,
                **meta,
                "schedules": {}}
 
