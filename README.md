@@ -34,7 +34,7 @@ before quoting numbers from the paper.**
 | `scripts/mdlm_sampler.py` | Sample from an MDLM (token / block / critic modes) |
 | `scripts/make_c4_subset.py` | Deterministic generator of the paper's C4 training subset |
 | `scripts/mdlm_eval_backend.py` | lm-eval backend for AR-style benchmark scoring |
-| `scripts/mdlm_lm_eval_model.py` | lm-eval model wrapper (masked-span pseudo-likelihood) used by the eval entrypoints |
+| `scripts/mdlm_lm_eval_model.py` | lm-eval model wrapper (masked-span pseudo-likelihood by default; `--scoring ar` for causal autoregressive likelihood) used by the eval entrypoints |
 | `scripts/score_generative.py` | **Scorer for the paper's primary evidence** (metric C) |
 | `scripts/mdlm_elbo_eval.py` | Diffusion-native NELBO evaluation (metric B) — unbiased estimator by default |
 | `scripts/compare_ablation_significance.py` | Paired two-sample significance (metric D) |
@@ -115,25 +115,32 @@ ablation checkpoints (see *Checkpoints and run records* below):
    `scripts/run_ablation_elbo.sh` drives `scripts/mdlm_elbo_eval.py` (conditional MDLM
    NELBO over LAMBADA with paired deterministic masks). Committed results:
    `artifacts/evaluation/elbo-{gated,uniform}.json`. **Estimator note:** those two files
-   were produced with the weight-capped estimator (`t_min=0.05`, `w_cap=20`), which is
-   biased *low* — about 2.5% for the single-token continuations that dominate LAMBADA —
-   and is therefore **not an upper bound on the NLL**, contrary to the v2.0.0 paper text.
-   `mdlm_elbo_eval.py` now defaults to an unbiased importance-sampled estimator
-   (`--estimator unbiased`, finite variance, `E = NELBO ≥ NLL`); pass
+   were produced with the weight-capped estimator (`t_min=0.05`, `w_cap=20`). Its bias is
+   *low* and **model-dependent** — exactly 2.5% of the NELBO for single-token
+   continuations (the dominant LAMBADA case), at most about 2.5% for any length — so it
+   is **not an upper bound on the NLL**, contrary to the v2.0.0 paper text. It is also
+   not a common factor across the two cells, and not schedule-invariant (under the cap
+   the linear and quadratic schedules target different quantities). What does hold: the
+   bias is bounded by ~2.5% of the NELBO per cell, so the published 0.61-nat gap exceeds
+   the worst-case differential bias (≈ 0.18 nats). `mdlm_elbo_eval.py` now defaults to an
+   unbiased importance-sampled estimator (`--estimator unbiased`: `E[estimate] = NELBO`,
+   finite variance, standard error reported). The NELBO is an upper bound on the NLL; a
+   finite-sample *estimate* of it is not a certified bound. Pass
    `--estimator capped --t-min 0.05 --samples 100` to reproduce the committed numbers.
-   The gated–uniform comparison is unaffected (the same factor applies to both cells).
-   `scripts/test_mdlm_elbo_eval.py` pins both estimators' properties.
+   `scripts/test_mdlm_elbo_eval.py` pins all of these properties. A re-evaluation with
+   the unbiased estimator is in progress and will be added alongside these files.
 3. **Metric D: standard benchmarks + LAMBADA-AR.**
    `scripts/run_ablation_eval_ar.sh` re-scores both checkpoints through
-   `run_standard_eval.py` → `mdlm_lm_eval_model.py` (lm-eval, masked-span
-   pseudo-likelihood); `scripts/compare_ablation_significance.py` computes the paired
-   z-scores. Committed results: `artifacts/evaluation/ablation-eval-ar-*.json`,
+   `run_standard_eval.py` → `mdlm_lm_eval_model.py` (lm-eval, causal autoregressive
+   log-likelihood via the wrapper's `--scoring ar` mode); `scripts/compare_ablation_significance.py`
+   computes the paired z-scores. Committed results: `artifacts/evaluation/ablation-eval-ar-*.json`,
    `artifacts/evaluation/ablation-significance-ar.json`.
 4. **The ablation protocol itself.**
-   `scripts/run_ablation_cell.sh` is the matched-cell driver (100k steps on one GB10;
-   the two cells are identical in every field except the gate). It writes an
-   `ablation-manifest.json` for runs made with it — the original runs predate that
-   writer, which is why their provenance is retrospective (below).
+   `scripts/run_ablation_cell.sh` is the matched-cell driver (a configured 100,000-step
+   budget on one GB10 — 99,999 optimizer steps in fact, since the trainer caps each epoch
+   at `max_steps // epochs`; the two cells are identical in every field except the gate).
+   For runs made with it, the driver writes an `ablation-manifest.json`; the original
+   runs predate that writer, which is why their provenance is retrospective (below).
 
 ## Checkpoints and run records
 
@@ -144,10 +151,11 @@ ablation checkpoints (see *Checkpoints and run records* below):
 - *Both cells* — a **retrospective** `run-provenance.json` (assembled 2026-12-03 from
   surviving evidence: trainer records, the training log, scheduler state inside each
   checkpoint, checkpoint timestamps, and the launch contract). Each record names its
-  evidence and, explicitly, its gaps. The important gaps: neither cell serialized its
-  gate flag (it is established by the launch contract, not by a run record), and the
-  **uniform cell has no training-time config, summary, metrics, or log** — they stayed
-  on the node that ran it.
+  evidence and, explicitly, its gaps and inferences. The important gaps: neither cell
+  serialized its gate flag (it is established by the launch contract, not by a run
+  record), and the **uniform cell has no training-time config, summary, metrics, or
+  log**. Execution hosts and the checkpoint transfer are labelled *inferred* — they
+  come from the launch script's documented topology, not from a surviving record.
 - *Both cells* — the metric B/C/D result JSONs, verbatim, in `artifacts/evaluation/`.
 
 **Not committed:** the checkpoints themselves (two × ~8.7 GB: weights, optimizer and
@@ -164,15 +172,27 @@ next revision. The code and records in this repository are the corrected stateme
    upper bounds"). The reported NELBOs (3.30 and 3.91 nats/token) were computed with
    the weight-capped estimator, whose expectation for a single-token continuation is
    0.975 × NLL — below the NLL, hence not a bound. The unbiased estimator now shipped
-   as the default is a genuine bound; corrected numbers will accompany the revision.
-   The paper's actual claim — that gated and uniform differ by `z ≈ 10` — does not
-   depend on the bound property.
+   as the default estimates a genuine bound; corrected numbers will accompany the
+   revision. The cap's bias is bounded by ~2.5% of the NELBO per cell, so the published
+   0.61-nat gap exceeds the worst-case differential bias (≈ 0.18 nats): the ranking
+   survives, but the gap and its z-score will shift, and it is *not* preserved by a
+   common factor.
 2. **§3.1 "Checkpoints, configs, and run manifests are committed with the evaluation
    [artifacts]."** Exactly one of the three is committed for one cell: the gated cell's
    config and summary. No training-time manifest exists for either run, and the
    uniform cell's training record was not retained. See *Checkpoints and run records*
    for what is committed instead.
 3. **The checkpoints are not committed** (same sentence as above); see availability.
+4. **§3.1 describes the cosine corruption schedule as having "mean ratio ≈ 0.6" and being
+   "applied on top of a 0.15 base token-masking rate."** The trainer implements
+   r = 1 − cos(πu/2) for u ~ U(0,1), whose mean is 1 − 2/π ≈ **0.363**, and it
+   *replaces* the base rate with that draw (under `--mask-schedule cosine` the 0.15
+   argument is not used; the `mask_ratio: 0.15` in the committed run config is nominal).
+5. **§5.2 and the abstract read linear-vs-quadratic schedule agreement as implementation
+   validation.** Under the weight cap the two schedules target different quantities (for
+   a single token, 0.975 vs 0.952 of the CE), so the v2 agreement check compared two
+   differently-biased scores. With the unbiased estimator both schedules estimate the
+   same NELBO and the check is meaningful; the re-evaluation is run that way.
 
 ## The Finding
 

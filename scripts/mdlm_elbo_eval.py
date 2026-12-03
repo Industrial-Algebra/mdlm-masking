@@ -11,26 +11,28 @@ Block Diffusion (Arriola et al., ICLR 2025, Suppl. B.3, Eq. 16-19):
 
 Context tokens are NEVER masked (the conditioned block x_{<b}); only continuation
 tokens are diffused -- directly comparable to the AR continuation NLL (option D).
-For a single-token continuation the UNBIASED estimator reduces exactly to that
-token's masked CE. NELBO >= NLL, so a PPL computed from the unbiased estimator
-is an UPPER bound on the true PPL.
+For a single-token continuation the UNBIASED estimator's EXPECTATION is exactly that
+token's masked CE. The NELBO itself is >= NLL. A finite-sample ESTIMATE of it is not a
+certified bound: it is unbiased for the NELBO, with Monte-Carlo error (reported as
+"se"), and can fall below the NLL on unlucky draws.
 
 ESTIMATORS (read this before comparing to the v2 numbers)
 ---------------------------------------------------------
-* unbiased (default): importance-sampled with a Beta(1/2,1) proposal (t = u^2,
-  density q(t) = 1/(2*sqrt(t)) -- concentrated toward t=0, where the weight
-  1/t is largest); multiplier = w(t)/q(t) = 2*sqrt(t)*w(t).
-  E[estimate] = NELBO >= NLL; finite variance. Use this for new numbers.
-  (Proposal and multiplier must agree: an earlier draft drew the arcsine law
-  Beta(1/2,1/2) under this multiplier and came out 4/pi too HIGH -- caught by
-  scripts/test_mdlm_elbo_eval.py.)
+* unbiased (default): importance-sampled with a Beta(1/2,1) proposal
+  (t = u^2, floored at 1e-12; density q(t) = 1/(2*sqrt(t)));
+  multiplier = w(t)/q(t) = 2*sqrt(t)*w(t).  E[estimate] = NELBO; finite
+  variance for bounded mask-pattern CE. Use this for new numbers.
 * capped: the estimator behind the PUBLISHED v2 metric-B numbers
   (reports/elbo-{gated,uniform}.json: t_min=0.05, w_cap=20). It truncates
-  w(t) at 1/t_min. For a single-token continuation its expectation is
-  CE * int_0^1 min(1/t,20)*t dt = 0.975*CE -- it is biased LOW by ~2.5% and
-  is therefore NOT an upper bound on NLL (the v2 paper's 'upper bound' label
-  is an erratum). The gated-uniform comparison is unaffected (same factor on
-  both cells). Kept ONLY to reproduce the v2 numbers.
+  w(t) at 1/t_min. Its bias is LOW and MODEL-DEPENDENT: for a single-token
+  continuation exactly 2.5% of the NELBO; for K tokens about (mean single-masked
+  CE)/40 per token -- in every case at most ~2.5% of the NELBO, assuming CE grows
+  with co-masking. It is NOT an upper bound (the v2 paper's 'upper bound' label is
+  an erratum), and the two cells' capped scores are NOT related to their NELBOs by
+  a common factor: a comparison of capped scores can, in principle, reverse a
+  small gap (it cannot reverse one larger than the sum of the two bias bounds).
+  Also not schedule-invariant: under the cap the linear and quadratic schedules
+  target different quantities. Kept ONLY to reproduce the v2 numbers.
   See scripts/test_mdlm_elbo_eval.py for the contract.
 
 SCHEDULE INVARIANCE IS A CORRECTNESS CHECK (Sahoo Suppl. E.1.1): the linear
@@ -41,7 +43,7 @@ DESIGN NOTES
 * Paired comparison: (t, mask) draws depend only on (seed, ex_idx, sample_idx)
   -- not the checkpoint -- so gated and uniform runs see identical noise.
 * Variance: the diffusion ELBO is heavy-tailed under t ~ U(0,1). The unbiased
-  estimator tames the tail with the arcsine proposal; the legacy capped
+  estimator tames the tail with its Beta(1/2,1) proposal; the legacy capped
   estimator truncated the weight instead (at the cost of the bias above).
 * CE at a masked position depends on the WHOLE mask pattern (more masks ->
   less context -> harder), so this is genuinely distinct from single-step PL.
@@ -91,15 +93,29 @@ def alpha_prime_quad(t):
     return -2.0 * (1.0 - t)
 
 
+def one_minus_alpha_linear(t):
+    """1 - alpha(t) = t, written directly: 1.0 - (1.0 - t) loses t below ~1e-16."""
+    return t
+
+
+def one_minus_alpha_quad(t):
+    """1 - (1 - t)^2 = t (2 - t), the numerically stable form."""
+    return t * (2.0 - t)
+
+
+# (alpha, alpha', 1 - alpha) -- the third is what the weight actually divides by
 SCHEDULES = {
-    "linear": (alpha_linear, alpha_prime_linear),
-    "quad": (alpha_quad, alpha_prime_quad),
+    "linear": (alpha_linear, alpha_prime_linear, one_minus_alpha_linear),
+    "quad": (alpha_quad, alpha_prime_quad, one_minus_alpha_quad),
 }
 
+# Floor on sampled times so the weight 1/t stays finite (P(hit) ~ 2^-40 per draw).
+MIN_T = 1e-12
 
-def weight(alpha_f, ap_f, t, w_cap):
+
+def weight(alpha_f, ap_f, oma_f, t, w_cap):
     """NELBO weight w(t) = -alpha'(t) / (1 - alpha(t)); truncated at w_cap if given."""
-    denom = 1.0 - alpha_f(t)
+    denom = oma_f(t)
     if denom <= 0.0:
         # t = 0 exactly: the true weight is infinite; a capped run caps it.
         return float("inf") if w_cap is None else w_cap
@@ -107,28 +123,57 @@ def weight(alpha_f, ap_f, t, w_cap):
     return min(w, w_cap) if w_cap is not None else w
 
 
-def draw_times(n, rng):
-    """t ~ Beta(1/2, 1): density q(t) = 1/(2*sqrt(t)) -- the unbiased proposal.
+def sample_times(u_draws, estimator):
+    """Map uniform draws to sampling times -- the ONE production path (tests use it too).
 
-    Generated as t = u^2 for u ~ U(0,1) (CDF F(x) = sqrt(x)), and floored at
-    1e-12 so the weight 1/t stays finite. Must match sample_weight().
+    capped:   t = u                    (t ~ U(0,1))
+    unbiased: t = max(u^2, MIN_T)      (Beta(1/2,1), floored)
     """
-    return [max(rng.random() ** 2, 1e-12) for _ in range(n)]
+    if estimator == "capped":
+        return list(u_draws)
+    if estimator == "unbiased":
+        return [max(u * u, MIN_T) for u in u_draws]
+    raise ValueError(f"unknown estimator: {estimator!r}")
 
 
-def sample_weight(alpha_f, ap_f, t, estimator, w_cap):
+def draw_times(n, rng):
+    """Unbiased-proposal times: n draws through sample_times."""
+    return sample_times([rng.random() for _ in range(n)], "unbiased")
+
+
+def sample_weight(alpha_f, ap_f, oma_f, t, estimator, w_cap):
     """Per-sample multiplier applied to the masked-CE sum.
 
     estimator == "capped":   t ~ U(0,1), multiplier = min(w(t), w_cap)
-                              -> biased LOW, NOT an upper bound (v2 numbers).
-    estimator == "unbiased": t ~ arcsine, multiplier = w(t) / q(t) = 2*sqrt(t)*w(t)
-                              -> E = NELBO >= NLL.
+                              -> biased LOW (model-dependent), NOT a bound (v2 numbers).
+    estimator == "unbiased": t ~ Beta(1/2,1), multiplier = w(t) / q(t) = 2*sqrt(t)*w(t)
+                              -> E[estimate] = NELBO (an estimate, not a certified bound).
     """
     if estimator == "capped":
-        return weight(alpha_f, ap_f, t, w_cap)
+        return weight(alpha_f, ap_f, oma_f, t, w_cap)
     if estimator == "unbiased":
-        return 2.0 * math.sqrt(t) * weight(alpha_f, ap_f, t, None)
+        return 2.0 * math.sqrt(t) * weight(alpha_f, ap_f, oma_f, t, None)
     raise ValueError(f"unknown estimator: {estimator!r}")
+
+
+def estimator_metadata(estimator):
+    """What the output JSON says about itself."""
+    unbiased = estimator == "unbiased"
+    return {
+        "estimator": estimator,
+        "time_proposal": "uniform" if not unbiased else "beta(1/2,1), floored at 1e-12",
+        "objective": "conditional MDLM NELBO (an upper bound on the NLL)",
+        "estimator_unbiased_for_nelbo": unbiased,
+        "estimate_is_a_certified_bound": False,
+        "note": (
+            "E[estimate] = NELBO. A finite-sample estimate can fall below the NLL "
+            "(Monte-Carlo error; 'se' is the across-example standard error)."
+            if unbiased else
+            "v2 estimator: weight truncated at 1/t_min. Biased LOW (at most ~2.5% of the "
+            "NELBO, model-dependent); NOT an upper bound; NOT schedule-invariant. "
+            "Kept only to reproduce the v2 numbers."
+        ),
+    }
 
 
 def nelbo_per_sample(ce, mbool, w_vec):
@@ -139,8 +184,8 @@ def nelbo_per_sample(ce, mbool, w_vec):
     return w_vec * ce.masked_fill(~mbool, 0.0).sum(dim=1)
 
 
-def mask_prob(alpha_f, t):
-    return 1.0 - alpha_f(t)
+def mask_prob(alpha_f, ap_f, oma_f, t):
+    return oma_f(t)
 
 
 # ------------------------------------------------------------- LAMBADA loader
@@ -242,9 +287,9 @@ def main():
     ap.add_argument("--t-min", type=float, default=0.05,
                     help="capped estimator only: weight cap = 1/t_min (v2 used 0.05)")
     ap.add_argument("--estimator", choices=["unbiased", "capped"], default="unbiased",
-                    help="unbiased: importance-sampled, E = NELBO >= NLL (default). "
+                    help="unbiased: importance-sampled, E[estimate] = NELBO (default). "
                          "capped: the v2 estimator -- reproduces the published numbers "
-                         "but is biased LOW and is NOT an upper bound")
+                         "but is biased LOW (model-dependent) and is NOT an upper bound")
     ap.add_argument("--seed", type=int, default=1337)
     ap.add_argument("--device", default="cuda")
     ap.add_argument("--batch-schedule", action="store_true", help="also run quad schedule (invariance check)")
@@ -253,7 +298,8 @@ def main():
 
     w_cap = 1.0 / args.t_min
     schedules = ["linear", "quad"] if args.batch_schedule else ["linear"]
-    is_ub = args.estimator == "unbiased"
+    meta = estimator_metadata(args.estimator)
+    is_ub = meta["estimator_unbiased_for_nelbo"]
 
     print(f"[elbo] loading checkpoint {args.checkpoint}", flush=True)
     model = MDLMEvalLM(
@@ -276,20 +322,19 @@ def main():
 
     rng_t = random.Random(f"{args.seed}-tgrid")
     u = [rng_t.random() for _ in range(args.samples)]
-    # paired design: both estimators consume the SAME u-draws; only the map u -> t differs
-    samples = u if args.estimator == "capped" else [ui ** 2 for ui in u]
+    # paired design: both estimators consume the SAME u-draws; only the map u -> t differs.
+    # sample_times is the single production path (floored) -- the tests exercise it too.
+    samples = sample_times(u, args.estimator)
 
     results = {"checkpoint": args.checkpoint, "label": args.label, "samples": args.samples,
                "t_min": args.t_min, "w_cap": w_cap, "seed": args.seed, "n_examples": len(encoded),
-               "estimator": args.estimator,
-               "time_proposal": "uniform" if args.estimator == "capped" else "beta(1/2,1)",
-               "upper_bound_on_nll": is_ub,
+               **meta,
                "schedules": {}}
 
     for sched in schedules:
-        alpha_f, ap_f = SCHEDULES[sched]
-        mp_vec = torch.tensor([mask_prob(alpha_f, t) for t in samples])      # [S]
-        w_vec = torch.tensor([sample_weight(alpha_f, ap_f, t, args.estimator, w_cap) for t in samples])
+        alpha_f, ap_f, oma_f = SCHEDULES[sched]
+        mp_vec = torch.tensor([mask_prob(alpha_f, ap_f, oma_f, t) for t in samples])      # [S]
+        w_vec = torch.tensor([sample_weight(alpha_f, ap_f, oma_f, t, args.estimator, w_cap) for t in samples])
         t0 = time.time()
         tot_nelbo = 0.0
         tot_tokens = 0
@@ -319,7 +364,7 @@ def main():
             "mean_continuation_tokens": tot_tokens / n, "elapsed_sec": time.time() - t0,
         }
         results["schedules"][sched] = sched_res
-        ppl_label = "PPL(ub)" if is_ub else "PPL(capped; biased low, NOT an upper bound)"
+        ppl_label = "PPL(NELBO estimate)" if is_ub else "PPL(capped; biased low; not a bound)"
         print(f"[{sched}] per-token NELBO = {mean_per_tok:.4f} (SE {se:.4f})  "
               f"bpc = {mean_per_tok/LN2:.4f}  {ppl_label} = {math.exp(min(mean_per_tok,20)):.3f}  "
               f"[{time.time()-t0:.0f}s]", flush=True)

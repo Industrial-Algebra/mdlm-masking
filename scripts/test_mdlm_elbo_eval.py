@@ -4,17 +4,20 @@
 The published v2 numbers were produced by the CAPPED estimator (weight cap
 1/t_min, t_min=0.05). These tests pin what each estimator is:
 
-* capped   -- reproduces the v2 numbers; biased LOW; NOT an upper bound on NLL.
-* unbiased -- importance-sampled (Beta(1/2,1) proposal, t = u^2); E[estimate] = NELBO >= NLL.
+* capped   -- reproduces the v2 numbers; biased LOW by a MODEL-DEPENDENT amount
+              (exactly 2.5% of the NELBO for one token; about (single-masked CE)/40
+              per token for K tokens); NOT an upper bound; NOT schedule-invariant;
+              NOT a common factor across models (can reverse a small gap).
+* unbiased -- importance-sampled (Beta(1/2,1) proposal); E[estimate] = NELBO.
+              The NELBO is an upper bound on the NLL; a finite-sample ESTIMATE
+              of it is not a certified bound.
+
+Two reviewers (PR #3 r2, PR #15 r1) found the "same factor on both cells" and
+"estimate is a bound" overclaims; their counterexamples are encoded here.
 
 Pure-torch tests: no checkpoint, no lm-eval (the model import is lazy).
 
-The Monte-Carlo tests are the ones that matter: they arbitrate between the
-author's mental model and the code. An earlier draft drew the arcsine law
-Beta(1/2,1/2) under a Beta(1/2,1) multiplier; the single-token test returned
-exactly 4/pi and the proposal-CDF test pinned which side was wrong.
-
-Run: TMPDIR=$PWD/target/tmp python3 -m unittest scripts.test_mdlm_elbo_eval
+Run: TMPDIR=$PWD/target/tmp python3 -B -m unittest scripts.test_mdlm_elbo_eval
 """
 from __future__ import annotations
 
@@ -37,8 +40,8 @@ def _load(name):
 
 m = _load("mdlm_elbo_eval")
 
-LIN = (m.alpha_linear, m.alpha_prime_linear)
-QUAD = (m.alpha_quad, m.alpha_prime_quad)
+LIN = m.SCHEDULES["linear"]
+QUAD = m.SCHEDULES["quad"]
 W_CAP = 20.0  # the v2 run's cap (t_min = 0.05)
 
 
@@ -46,7 +49,7 @@ def _mc_single_token(estimator, n, seed, ce=1.7):
     """K=1: CE is constant in t (no mask-pattern dependence).
 
     E[est] = int_0^1 multiplier(t) * P(token masked at t) * CE dt
-           = CE * int_0^1 min(1/t, 20) * t dt  = 0.975 * CE   (capped)
+           = CE * int_0^1 min(1/t, 20) * t dt  = 0.975 * CE   (capped, linear)
            = CE                                          (unbiased)
     """
     rng = random.Random(seed)
@@ -54,6 +57,18 @@ def _mc_single_token(estimator, n, seed, ce=1.7):
     w = torch.tensor([m.sample_weight(*LIN, t, estimator, W_CAP) for t in ts])
     mbool = torch.tensor([[rng.random() < t] for t in ts])
     return m.nelbo_per_sample(torch.full((n, 1), ce), mbool, w).mean().item() / ce
+
+
+def _nelbo_two_tokens(c1, c2, wf, n=400_000):
+    """Per-token NELBO for K=2: CE is c1 for a token masked alone, c2 when both are.
+
+    exact:  int_0^1 w(t) * [2 t (1-t) c1 + 2 t^2 c2] dt / 2  == (c1 + c2) / 2  (uncapped)
+    """
+    tot = 0.0
+    for i in range(n):
+        t = (i + 0.5) / n
+        tot += wf(t) * 2 * t * ((1 - t) * c1 + t * c2)
+    return tot / n / 2
 
 
 class CappedEstimator(unittest.TestCase):
@@ -77,6 +92,40 @@ class CappedEstimator(unittest.TestCase):
             self.assertEqual(m.weight(*sched, 0.0, W_CAP), W_CAP)  # t=0: capped, never inf
             self.assertEqual(m.weight(*sched, 0.0, None), float("inf"))
 
+    def test_bias_is_model_dependent_and_can_reverse_a_small_gap(self):
+        """PR #15 r1 / PR #3 r2 counterexample: no 'same factor on both cells'.
+
+        The cap removes about c1/40 per token (c1 = CE when a token is masked
+        ALONE), which differs between models; a comparison of capped scores can
+        flip a small gap even when CE grows with co-masking in both models.
+        """
+        g = ((2.0, 3.02), (1.0, 4.0))  # (c1, c2) for gated, uniform
+        exact = [_nelbo_two_tokens(c1, c2, lambda t: m.weight(*LIN, t, None)) for c1, c2 in g]
+        capped = [_nelbo_two_tokens(c1, c2, lambda t: m.weight(*LIN, t, W_CAP)) for c1, c2 in g]
+        self.assertAlmostEqual(exact[0], 2.51, delta=1e-6)
+        self.assertAlmostEqual(exact[1], 2.5, delta=1e-6)
+        self.assertAlmostEqual(capped[0], 2.459575, delta=1e-5)
+        self.assertAlmostEqual(capped[1], 2.47375, delta=1e-5)
+        self.assertGreater(exact[0] - exact[1], 0.0)   # gated above uniform, uncapped
+        self.assertLess(capped[0] - capped[1], 0.0)    # reversed under the cap
+
+    def test_cap_bias_is_at_most_2_5_percent_of_nelbo(self):
+        """The bound that DOES hold: bias <= 0.025 * NELBO per cell (CE growing with co-masking)."""
+        for c1, c2 in ((2.0, 3.02), (1.0, 4.0), (0.5, 9.0), (7.0, 7.5)):
+            exact = _nelbo_two_tokens(c1, c2, lambda t: m.weight(*LIN, t, None))
+            capped = _nelbo_two_tokens(c1, c2, lambda t: m.weight(*LIN, t, W_CAP))
+            self.assertLess(capped, exact)
+            self.assertLessEqual((exact - capped) / exact, 0.025 + 1e-9)
+
+    def test_not_schedule_invariant(self):
+        """Under the cap the two schedules target different quantities (PR #3 r2)."""
+        n = 400_000
+        lin = sum(m.weight(*LIN, (i + 0.5) / n, W_CAP) * (i + 0.5) / n for i in range(n)) / n
+        quad = sum(m.weight(*QUAD, (i + 0.5) / n, W_CAP) * ((i + 0.5) / n) * (2 - (i + 0.5) / n) for i in range(n)) / n
+        self.assertAlmostEqual(lin, 0.975, delta=0.004)
+        self.assertAlmostEqual(quad, 0.9516354296753082, delta=0.004)
+        self.assertGreater(abs(lin - quad), 0.01)
+
 
 class UnbiasedEstimator(unittest.TestCase):
     def test_single_token_recovers_nll(self):
@@ -84,13 +133,35 @@ class UnbiasedEstimator(unittest.TestCase):
         self.assertAlmostEqual(ratio, 1.0, delta=0.004)
 
     def test_draw_times_follow_the_proposal(self):
-        # CDF of density 1/(2*sqrt(t)) is F(x) = sqrt(x)  (NOT the arcsine law,
-        # whose CDF (2/pi)*asin(sqrt(x)) would give 1/3 at x=0.25)
+        # CDF of density 1/(2*sqrt(t)) is F(x) = sqrt(x)  (NOT the arcsine law)
         rng = random.Random(3)
         ts = m.draw_times(200_000, rng)
         for x in (0.01, 0.0625, 0.25, 0.5, 0.81):
             self.assertAlmostEqual(sum(t < x for t in ts) / len(ts), math.sqrt(x), delta=0.005)
-        self.assertTrue(all(1e-12 <= t <= 1.0 for t in ts))
+        self.assertTrue(all(m.MIN_T <= t <= 1.0 for t in ts))
+
+    def test_sample_times_is_the_production_path_and_is_floored(self):
+        us = [0.0, 1e-9, 1e-200, 0.5, 1.0 - 1e-16]
+        self.assertEqual(m.sample_times(us, "capped"), us)
+        ts = m.sample_times(us, "unbiased")
+        self.assertEqual(ts[:3], [m.MIN_T, m.MIN_T, m.MIN_T])
+        self.assertAlmostEqual(ts[3], 0.25, delta=1e-12)
+        self.assertLessEqual(ts[4], 1.0)
+        with self.assertRaises(ValueError):
+            m.sample_times(us, "arcsine-mismatch")
+
+    def test_production_endpoints_are_finite_both_schedules(self):
+        """PR #15 r1: 1.0-(1.0-t) used to round to 0 below ~1e-16 -> inf -> NaN."""
+        for u in (0.0, 1e-9, 1e-18, 1e-300):
+            t = m.sample_times([u], "unbiased")[0]
+            for sched in (LIN, QUAD):
+                mp = m.mask_prob(*sched, t)
+                self.assertTrue(0.0 <= mp <= 1.0, f"{u=} {sched[0].__name__} mask_prob={mp}")
+                w = m.sample_weight(*sched, t, "unbiased", W_CAP)
+                self.assertTrue(math.isfinite(w), f"{u=} {sched[0].__name__} weight={w}")
+                # an unmasked draw must contribute exactly 0, never NaN
+                val = m.nelbo_per_sample(torch.tensor([[3.0]]), torch.tensor([[False]]), torch.tensor([w]))
+                self.assertEqual(val.item(), 0.0)
 
     def test_weights_finite_near_zero_both_schedules(self):
         for sched in (LIN, QUAD):
@@ -99,16 +170,42 @@ class UnbiasedEstimator(unittest.TestCase):
                 self.assertTrue(math.isfinite(w), f"{sched[0].__name__} t={t}: {w}")
                 self.assertGreater(w, 0.0)
 
+    def test_one_minus_alpha_is_written_stably(self):
+        for t in (1e-18, 1e-12, 0.3, 0.999999):
+            self.assertAlmostEqual(m.SCHEDULES["linear"][2](t), t, delta=1e-15 + 1e-6 * t)
+            self.assertAlmostEqual(m.SCHEDULES["quad"][2](t), t * (2 - t), delta=1e-15 + 1e-6 * t)
+
     def test_uncapped_weight_formula(self):
         # w(t) = -alpha'(t) / (1 - alpha(t))
         for t in (0.1, 0.5, 0.9):
             self.assertAlmostEqual(m.weight(*LIN, t, None), 1.0 / t, delta=1e-12)
             self.assertAlmostEqual(m.weight(*QUAD, t, None), 2 * (1 - t) / (1 - (1 - t) ** 2), delta=1e-12)
+        self.assertAlmostEqual(m.weight(*LIN, 1e-18, None) / 1e18, 1.0, delta=1e-12)
 
     def test_importance_multiplier_is_weight_over_proposal(self):
         for t in (0.01, 0.3, 0.7):
             q = 1.0 / (2 * math.sqrt(t))
             self.assertAlmostEqual(m.sample_weight(*LIN, t, "unbiased", W_CAP), (1.0 / t) / q, delta=1e-12)
+
+
+class EstimateIsNotABound(unittest.TestCase):
+    """PR #15 r1 / PR #3 r2: only the EXPECTATION equals the NELBO."""
+
+    def test_single_unmasked_draw_yields_zero_below_the_nll(self):
+        t = 0.25
+        w = m.sample_weight(*LIN, t, "unbiased", W_CAP)
+        est = m.nelbo_per_sample(torch.tensor([[1.7]]), torch.tensor([[False]]), torch.tensor([w]))
+        self.assertEqual(est.item(), 0.0)  # true NLL is 1.7: the estimate is not a certified bound
+
+    def test_metadata_distinguishes_estimate_from_bound(self):
+        ub = m.estimator_metadata("unbiased")
+        self.assertTrue(ub["estimator_unbiased_for_nelbo"])
+        self.assertFalse(ub["estimate_is_a_certified_bound"])
+        self.assertNotIn("upper_bound_on_nll", ub)
+        self.assertIn("upper bound on the NLL", ub["objective"])
+        cap = m.estimator_metadata("capped")
+        self.assertFalse(cap["estimator_unbiased_for_nelbo"])
+        self.assertFalse(cap["estimate_is_a_certified_bound"])
 
 
 class MultiTokenAgainstQuadrature(unittest.TestCase):
