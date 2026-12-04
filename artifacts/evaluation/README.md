@@ -50,7 +50,9 @@ records `estimator`, `estimator_unbiased_for_nelbo: true` and
 (which is an upper bound on the NLL); a finite-sample estimate of it can fall below the
 NLL. Its output carries two standard errors that are different quantities: `se` (the
 example-cluster SE of the token-weighted ratio: across-example dispersion) and
-`se_monte_carlo` (the within-example Monte-Carlo error of the ratio on this benchmark).
+`se_monte_carlo` (the within-example Monte-Carlo error of the ratio on this benchmark,
+successive-differences estimator; `se_monte_carlo_conservative` uses sd²/samples, which is
+biased up under the stratified grid; neither is available under a shared grid).
 A re-evaluation with it will be added here
 alongside these files when it completes; these files stay as the record of what the paper
 reported.

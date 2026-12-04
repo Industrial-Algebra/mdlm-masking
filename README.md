@@ -152,8 +152,10 @@ ablation checkpoints (see *Checkpoints and run records* below):
    are reported, and they are different quantities: `se` is the **example-cluster** SE of
    the reported token-weighted ratio (across-example dispersion; v2's bootstrap SE was for
    a different estimand, erratum 8) and `se_monte_carlo` is the **within-example
-   Monte-Carlo error** of the ratio on this benchmark (from the per-sample spread; zero
-   for deterministic estimates, where the cluster SE is not). To
+   Monte-Carlo error** of the ratio on this benchmark (successive-differences estimator
+   for the stratified grid — 1.02× the true variance in simulation, where `sd²/S` is
+   1.13×, reported separately as `se_monte_carlo_conservative`; zero for deterministic
+   estimates, where the cluster SE is not; not available under a shared grid). To
    replay the v2 *experiment* — its estimator *and* its shared grid — pass
    `--estimator capped --t-min 0.05 --samples 100 --time-grid shared-v2 --dtype bf16`.
    That reproduces the capped objective (0.975 × CE for a single token), not necessarily

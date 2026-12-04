@@ -3,7 +3,9 @@
 #
 # GATED runs BOTH linear and quadratic schedules (schedule-invariance correctness
 # check); UNIFORM runs linear only (invariance already validated on gated).
-# Then a comparison table is emitted. PPL(ub) is an upper bound on true PPL.
+# Then a comparison table is emitted. PPL(NELBO estimate): exp of a finite-sample estimate of the NELBO --
+# NOT an upper bound on the true PPL (a finite estimate can fall below the NLL; the v2 runs also
+# used the capped estimator, biased low, and bf16; see the README errata).
 #
 # Run on great-attractor (GB10). ~3h total.
 #   nohup bash scripts/run_ablation_elbo.sh > logs/ablation-elbo.log 2>&1 &
@@ -36,7 +38,7 @@ gl = g["schedules"]["linear"]["mean_nelbo_per_token"]
 ul = u["schedules"]["linear"]["mean_nelbo_per_token"]
 import math
 print("\n=== MDLM NELBO (metric B) -- LAMBADA, linear schedule ===")
-print(f"{'cell':<10} {'per-tok NELBO':>14} {'bpc':>8} {'PPL(ub)':>10}")
+print(f"{'cell':<10} {'per-tok NELBO':>14} {'bpc':>8} {'PPL(NELBO est.)':>16}")
 for name, r in [("gated", g), ("uniform", u)]:
     s = r["schedules"]["linear"]
     print(f"{name:<10} {s['mean_nelbo_per_token']:>14.4f} {s['bpc']:>8.4f} {s['ppl']:>10.3f}")

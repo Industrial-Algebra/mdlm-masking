@@ -248,30 +248,82 @@ def resume_plan(n_examples, state):
     if not isinstance(recs, list) or len(recs) > done:
         raise ValueError(f"checkpoint has {len(recs) if isinstance(recs, list) else type(recs).__name__} records for {done} examples done")
     for r in recs:
-        if not (isinstance(r, (list, tuple)) and len(r) in (3, 4)
+        if not (isinstance(r, (list, tuple)) and len(r) in (3, 4, 5)
                 and all(isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) for x in r)):
             raise ValueError(f"malformed per-example record {r!r}")
         if not (r[0] >= 0 and isinstance(r[1], int) and r[1] >= 1 and isinstance(r[2], int) and r[2] >= 0):
             raise ValueError(f"per-example record out of range {r!r}")
-        if len(r) == 4 and r[3] < 0:
+        if len(r) >= 4 and r[3] < 0:
+            raise ValueError(f"per-example record out of range {r!r}")
+        if len(r) == 5 and r[4] < 0:
             raise ValueError(f"per-example record out of range {r!r}")
     return done, [list(x) for x in recs]
 
 
-def ratio_mc_se(pairs, samples):
+def mc_variance_estimators(values):
+    """Two estimates of Var(mean) of one example's S per-sample values.
+
+    var_sd2_over_s:              sd^2 / S. Unbiased for iid draws; under the STRATIFIED grid it is
+                                 biased UP by the between-stratum mean differences,
+                                 E = Var + sum_s (mu_s - mu)^2 / (S (S-1)), so it is conservative
+                                 in expectation, not an equality.
+    var_successive_differences:  sum_s (X_{s+1} - X_s)^2 / (2 S (S-1)), the design-based
+                                 estimator for a systematic (stratified, one draw per stratum)
+                                 sample; approximately unbiased when adjacent strata have similar
+                                 means, as they do for the smooth t-dependence here.
+    """
+    S = len(values)
+    if S < 2:
+        return {"var_sd2_over_s": float("nan"), "var_successive_differences": float("nan")}
+    mu = sum(values) / S
+    var_sd2 = sum((x - mu) ** 2 for x in values) / (S - 1) / S
+    var_sys = sum((b - a) ** 2 for a, b in zip(values, values[1:])) / (2.0 * S * (S - 1))
+    return {"var_sd2_over_s": var_sd2, "var_successive_differences": var_sys}
+
+
+def ratio_mc_se(pairs, samples, time_grid="per-example"):
     """Monte-Carlo SE of the token-weighted ratio on THIS benchmark: the part of the
     estimate's randomness that comes from the mask/time draws, with the examples fixed.
 
-    Each example's estimate is the mean of `samples` per-sample values whose sample SD is the
-    record's 4th field (absent -> treated as 0); Var(mean_i) = sd_i^2 / samples; the draws are
-    independent across examples, so  SE_MC = sqrt(sum_i sd_i^2 / samples) / sum_i K_i.
-    This is NOT the example-cluster SE: with deterministic per-example estimates it is 0
-    while the cluster SE (across-example dispersion) is not.
+    Records carry two SD-equivalents (4th: sample SD; 5th: successive-differences SD, i.e.
+    sqrt(S * var_successive_differences)), so that Var(mean_i) = sd_i^2 / samples under either
+    estimator; the draws are independent across examples, so SE = sqrt(sum_i sd_i^2 / samples) /
+    sum_i K_i. Returns (se_successive_differences, se_sd2_conservative).
+
+    NOT available under a SHARED grid (time_grid == 'shared-v2'): every example then sees the
+    same grid, its error is common to all of them and cannot be estimated from within-example
+    spread -> (nan, nan). This is also NOT the example-cluster SE: with deterministic per-example
+    estimates it is 0 while the cluster SE (across-example dispersion) is not.
     """
-    tot_k = sum(k for _, k, *_ in pairs)
-    if not tot_k or not samples:
-        return float("nan")
-    return math.sqrt(sum((r[3] if len(r) == 4 else 0.0) ** 2 for r in pairs) / samples) / tot_k
+    tot_k = sum(r[1] for r in pairs)
+    if time_grid == "shared-v2" or not tot_k or not samples:
+        return float("nan"), float("nan")
+    sd_sd2 = sum((r[3] if len(r) >= 4 else 0.0) ** 2 for r in pairs)
+    if any(len(r) < 5 for r in pairs):  # older checkpoints carry no successive-differences SD
+        return float("nan"), math.sqrt(sd_sd2 / samples) / tot_k
+    sd_sys = sum(r[4] ** 2 for r in pairs)
+    return math.sqrt(sd_sys / samples) / tot_k, math.sqrt(sd_sd2 / samples) / tot_k
+
+
+def cap_loss_table(w_cap, n=200000):
+    """Capped-estimator loss (percent of the uncapped expectation) for THE GIVEN cap, by
+    quadrature on the actual weight functions: single-token continuations under the linear and
+    quadratic schedules, and the single-mask / fully-masked components of a two-token
+    continuation (linear). For the v2 cap (w_cap = 20): 2.500 / 4.836 / 4.917 / 0.083."""
+    out = {}
+    for sched in ("linear", "quad"):
+        a, ap, oma = SCHEDULES[sched]
+        for name, k, K in (("single_token", 1, 1), ("two_token_single_mask", 1, 2), ("two_token_fully_masked", 2, 2)):
+            if sched == "quad" and name != "single_token":
+                continue
+            unc = capp = 0.0
+            for i in range(n):
+                t = (i + 0.5) / n
+                pat = oma(t) ** k * (1 - oma(t)) ** (K - k)
+                unc += weight(a, ap, oma, t, None) * pat
+                capp += weight(a, ap, oma, t, w_cap) * pat
+            out[f"{name}_{'quadratic' if sched == 'quad' else 'linear'}"] = 100.0 * (1.0 - capp / unc)
+    return out
 
 
 def experiment_identity(checkpoint, t_min, w_cap, encoded, samples, estimator, dtype, time_grid, seed, schedule):
@@ -300,27 +352,43 @@ def sample_weight(alpha_f, ap_f, oma_f, t, estimator, w_cap):
     raise ValueError(f"unknown estimator: {estimator!r}")
 
 
-def estimator_metadata(estimator):
-    """What the output JSON says about itself."""
+def estimator_metadata(estimator, w_cap=None):
+    """What the output JSON says about itself. The capped branch's loss figures are computed
+    for the CONFIGURED cap (they are not 2.5% in general: at w_cap = 2 the single-token linear
+    loss is 25%)."""
     unbiased = estimator == "unbiased"
-    return {
+    meta = {
         "estimator": estimator,
         "time_proposal": "uniform" if not unbiased else "beta(1/2,1), floored at 1e-12",
         "objective": "conditional MDLM NELBO (an upper bound on the NLL)",
         "estimator_unbiased_for_nelbo": unbiased,
         "estimate_is_a_certified_bound": False,
-        "note": (
+    }
+    if unbiased:
+        meta["note"] = (
             "E[estimate] = NELBO. A finite-sample estimate can fall below the NLL (Monte-Carlo "
             "error). 'se' is the example-cluster SE (across-example dispersion of the token-weighted "
-            "ratio); 'se_monte_carlo' is the within-example MC error of the ratio on this benchmark."
-            if unbiased else
-            "v2 estimator: weight truncated at 1/t_min. Biased LOW by a model-, schedule- and "
-            "mask-pattern-dependent amount (single token: 2.500% of the NELBO under the linear "
-            "schedule, 4.836% under the quadratic; two tokens: 4.92% on single-mask patterns, "
-            "0.083% on the fully-masked pattern); NOT an upper bound; NOT schedule-invariant. "
-            "Kept only to replay the v2 experiment (with --time-grid shared-v2 --dtype bf16)."
+            "ratio); 'se_monte_carlo' is the within-example MC error of the ratio on this benchmark "
+            "(successive-differences estimator; 'se_monte_carlo_conservative' uses sd^2/samples)."
+        )
+        return meta
+    if w_cap is None:
+        raise ValueError("estimator_metadata('capped') needs w_cap")
+    losses = cap_loss_table(w_cap)
+    meta.update({
+        "w_cap": w_cap,
+        "loss_percent_by_quadrature": losses,
+        "note": (
+            "v2 estimator: weight truncated at w_cap. Biased LOW by a model-, schedule- and "
+            "mask-pattern-dependent amount -- for THIS cap (see loss_percent_by_quadrature): "
+            f"single token {losses['single_token_linear']:.3f}% (linear) / {losses['single_token_quadratic']:.3f}% "
+            f"(quadratic); two-token single-mask component {losses['two_token_single_mask_linear']:.3f}%, "
+            f"fully-masked component {losses['two_token_fully_masked_linear']:.3f}% (linear). "
+            "NOT an upper bound; NOT schedule-invariant; not a common factor across models. "
+            "Kept only to replay the v2 experiment (with --time-grid shared-v2 --dtype bf16; v2 used w_cap=20)."
         ),
-    }
+    })
+    return meta
 
 
 def nelbo_per_sample(ce, mbool, w_vec):
@@ -371,8 +439,8 @@ def elbo_for_example(model, whole_ids, n_ctx, mp_vec, w_vec, seed, ex_idx):
     """Conditional MDLM NELBO of continuation whole_ids[n_ctx:] given context.
 
     One batched forward over the S masked versions of this example.
-    Returns (nelbo_cont, n_cont_tokens, n_masked_total, sample_sd) -- sample_sd is the SD of
-    the S per-sample values, for the within-example Monte-Carlo error.
+    Returns (nelbo_cont, n_cont_tokens, n_masked_total, sample_sd, sd_systematic) -- the last two
+    are SD-equivalents for the within-example Monte-Carlo error (see mc_variance_estimators).
     """
     L = len(whole_ids)
     max_length = model._max_length
@@ -384,7 +452,7 @@ def elbo_for_example(model, whole_ids, n_ctx, mp_vec, w_vec, seed, ex_idx):
     cont_positions = list(range(n_ctx, L))
     K = len(cont_positions)
     if K == 0:
-        return (0.0, 0, 0, 0.0)
+        return (0.0, 0, 0, 0.0, 0.0)
     cont_ids = [whole_ids[p] for p in cont_positions]
     mask_id, pad_id = model.mask_token_id, model.pad_token_id
     device = model._device
@@ -419,8 +487,11 @@ def elbo_for_example(model, whole_ids, n_ctx, mp_vec, w_vec, seed, ex_idx):
     idx = cont_ids_t.unsqueeze(0).unsqueeze(2).expand(S, K, 1)
     true_logp = gathered.gather(2, idx).squeeze(2)       # [S, K]
     nelbo_per_sample_ = nelbo_per_sample(-true_logp, mbool.to(device), w_vec)
-    sd = float(nelbo_per_sample_.std(unbiased=True).item()) if S > 1 else 0.0
-    return (float(nelbo_per_sample_.mean().item()), K, int(mbool.sum().item()), sd)
+    vals = nelbo_per_sample_.tolist()
+    v = mc_variance_estimators(vals)
+    sd = float(nelbo_per_sample_.std(unbiased=True).item()) if S > 1 else float("nan")
+    sd_sys = math.sqrt(S * v["var_successive_differences"]) if S > 1 else float("nan")
+    return (float(nelbo_per_sample_.mean().item()), K, int(mbool.sum().item()), sd, sd_sys)
 
 
 # ----------------------------------------------------------------------- main
@@ -438,8 +509,10 @@ def main():
     ap.add_argument("--estimator", choices=["unbiased", "capped"], default="unbiased",
                     help="unbiased: importance-sampled, E[estimate] = NELBO (default). "
                          "capped: the v2 estimator -- replays the v2 EXPERIMENT (with --time-grid "
-                         "shared-v2 --dtype bf16) but is biased LOW by a model-dependent amount "
-                         "(exactly 2.5% only for single-token continuations) and is NOT an upper bound")
+                         "shared-v2 --dtype bf16 --t-min 0.05) but is biased LOW by a model-, schedule- and "
+                         "pattern-dependent amount that depends on the cap (for the v2 cap 20: 2.5% linear / "
+                         "4.8% quadratic for a single token; the exact figures for the configured cap are "
+                         "written to the output metadata) and is NOT an upper bound")
     ap.add_argument("--time-grid", choices=["per-example", "shared-v2"], default="per-example",
                     help="per-example: stratified grid per example (default: each example owns its grid, "
                          "so the grid's integration error averages across examples instead of being a "
@@ -461,10 +534,12 @@ def main():
                     help="skip the examples already in a matching checkpoint (full experiment identity: "
                          "checkpoint, cap, dataset fingerprint, seed/samples/estimator/dtype/grid/schedule)")
     args = ap.parse_args()
+    if args.samples < 2:
+        ap.error("--samples must be >= 2: the within-example Monte-Carlo error needs a per-sample spread")
 
     w_cap = 1.0 / args.t_min
     schedules = ["linear", "quad"] if args.batch_schedule else ["linear"]
-    meta = estimator_metadata(args.estimator)
+    meta = estimator_metadata(args.estimator, w_cap)
     is_ub = meta["estimator_unbiased_for_nelbo"]
 
     print(f"[elbo] loading checkpoint {args.checkpoint}", flush=True)
@@ -523,13 +598,13 @@ def main():
             samples = grids[ex_idx]
             mp_vec = torch.tensor([mask_prob(alpha_f, ap_f, oma_f, t) for t in samples])      # [S]
             w_vec = torch.tensor([sample_weight(alpha_f, ap_f, oma_f, t, args.estimator, w_cap) for t in samples])
-            nelbo_cont, K, n_masked, sd_i = elbo_for_example(model, whole, n_ctx, mp_vec, w_vec, args.seed, ex_idx)
+            nelbo_cont, K, n_masked, sd_i, sd_sys_i = elbo_for_example(model, whole, n_ctx, mp_vec, w_vec, args.seed, ex_idx)
             tot_nelbo += nelbo_cont
             tot_tokens += K
             tot_masked += n_masked
             if K > 0:
                 per_tok.append(nelbo_cont / K)
-                per_ex.append((nelbo_cont, K, n_masked, sd_i))
+                per_ex.append((nelbo_cont, K, n_masked, sd_i, sd_sys_i))
             if args.device.startswith("cuda") and (ex_idx + 1) % 100 == 0:
                 torch.cuda.empty_cache()  # variable-length fp32 batches fragment the caching allocator
             if (ex_idx + 1) % 500 == 0:
@@ -545,7 +620,7 @@ def main():
             tot_masked = sum(r[2] for r in per_ex)
         n = max(1, len(per_ex))
         mean_per_tok, se = ratio_estimate_and_se(per_ex)
-        se_mc = ratio_mc_se(per_ex, args.samples)
+        se_mc, se_mc_cons = ratio_mc_se(per_ex, args.samples, args.time_grid)
         if n > 1:
             m = sum(per_tok) / n
             se_unweighted = math.sqrt(sum((x - m) ** 2 for x in per_tok) / (n - 1) / n)
@@ -556,7 +631,15 @@ def main():
             "se_method": "example-cluster delta-method SE of the token-weighted ratio sum(NELBO_i)/sum(K_i) "
                          "(across-example dispersion; not the Monte-Carlo error)",
             "se_monte_carlo": se_mc,
-            "se_monte_carlo_method": "sqrt(sum_i sd_i^2 / samples) / sum_i K_i: within-example mask/time MC error on this benchmark",
+            "se_monte_carlo_method": "within-example mask/time MC error of the ratio on this benchmark, "
+                                     "sqrt(sum_i var_i) / sum_i K_i with var_i from the successive-differences "
+                                     "(design-based, systematic-sample) variance estimator; NaN under a shared grid",
+            "se_monte_carlo_conservative": se_mc_cons,
+            "se_monte_carlo_conservative_method": "same with var_i = sd_i^2 / samples: unbiased for iid draws, "
+                                                  "biased UP under the stratified grid (between-stratum mean differences)",
+            "se_monte_carlo_note": ("every example sees the same grid under --time-grid shared-v2: its error is "
+                                   "common to all examples and not estimable from within-example spread"
+                                   if args.time_grid == "shared-v2" else ""),
             "unweighted_mean_nelbo_per_token": m, "se_unweighted_mean": se_unweighted,
             "per_example": [list(x) for x in per_ex],
             "bpc": mean_per_tok / LN2, "ppl": math.exp(min(mean_per_tok, 20.0)),
@@ -566,7 +649,8 @@ def main():
         }
         results["schedules"][sched] = sched_res
         ppl_label = "PPL(NELBO estimate)" if is_ub else "PPL(capped; biased low; not a bound)"
-        print(f"[{sched}] per-token NELBO = {mean_per_tok:.4f} (cluster SE {se:.4f}, MC SE {se_mc:.4f})  "
+        print(f"[{sched}] per-token NELBO = {mean_per_tok:.4f} (cluster SE {se:.4f}, MC SE {se_mc:.4f}, "
+              f"MC SE conservative {se_mc_cons:.4f})  "
               f"bpc = {mean_per_tok/LN2:.4f}  {ppl_label} = {math.exp(min(mean_per_tok,20)):.3f}  "
               f"[{time.time()-t0:.0f}s]", flush=True)
 

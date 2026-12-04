@@ -203,7 +203,7 @@ class EstimateIsNotABound(unittest.TestCase):
         self.assertFalse(ub["estimate_is_a_certified_bound"])
         self.assertNotIn("upper_bound_on_nll", ub)
         self.assertIn("upper bound on the NLL", ub["objective"])
-        cap = m.estimator_metadata("capped")
+        cap = m.estimator_metadata("capped", 20.0)
         self.assertFalse(cap["estimator_unbiased_for_nelbo"])
         self.assertFalse(cap["estimate_is_a_certified_bound"])
 
@@ -399,17 +399,61 @@ class MonteCarloStandardError(unittest.TestCase):
     SDs and is reported separately (se_monte_carlo)."""
 
     def test_deterministic_estimates_have_zero_mc_error_but_nonzero_cluster_se(self):
-        pairs = [(1.0, 1, 5, 0.0), (3.0, 1, 5, 0.0), (5.0, 1, 5, 0.0), (7.0, 1, 5, 0.0)]
+        pairs = [(1.0, 1, 5, 0.0, 0.0), (3.0, 1, 5, 0.0, 0.0), (5.0, 1, 5, 0.0, 0.0), (7.0, 1, 5, 0.0, 0.0)]
         r, se_cluster = m.ratio_estimate_and_se(pairs)
         self.assertEqual(r, 4.0)
         self.assertAlmostEqual(se_cluster, math.sqrt(20 / 3) / 2, places=12)  # across-example dispersion
-        self.assertEqual(m.ratio_mc_se(pairs, samples=100), 0.0)
+        self.assertEqual(m.ratio_mc_se(pairs, samples=100), (0.0, 0.0))
 
     def test_mc_se_from_sample_sds(self):
-        # sd^2 = 9 and 16, samples 100: sqrt(25/100) / 4 tokens = 0.125; 3-field records count as sd 0
-        self.assertAlmostEqual(m.ratio_mc_se([(1.0, 1, 5, 3.0), (2.0, 3, 9, 4.0)], 100), 0.125, places=12)
-        self.assertAlmostEqual(m.ratio_mc_se([(1.0, 1, 5), (2.0, 3, 9)], 100), 0.0, places=12)
-        self.assertTrue(math.isnan(m.ratio_mc_se([(1.0, 0, 0, 1.0)], 100)))
+        # sd^2 = 9 and 16, samples 100: sqrt(25/100) / 4 tokens = 0.125 under either estimator
+        self.assertEqual(m.ratio_mc_se([(1.0, 1, 5, 3.0, 3.0), (2.0, 3, 9, 4.0, 4.0)], 100), (0.125, 0.125))
+        # 3/4-field records (older checkpoints): conservative estimate only; design-based unavailable
+        se, se_c = m.ratio_mc_se([(1.0, 1, 5, 3.0), (2.0, 3, 9, 4.0)], 100)
+        self.assertTrue(math.isnan(se)); self.assertAlmostEqual(se_c, 0.125, places=12)
+        self.assertEqual(m.ratio_mc_se([(1.0, 1, 5), (2.0, 3, 9)], 100)[1], 0.0)
+        self.assertTrue(all(math.isnan(x) for x in m.ratio_mc_se([(1.0, 0, 0, 1.0)], 100)))
+
+    def test_two_design_based_variance_estimators(self):
+        """R7-F1: under the STRATIFIED per-example grid, sd^2/S is biased UP by the between-stratum
+        mean differences (conservative in expectation); the successive-difference estimator for a
+        systematic sample is approximately unbiased. Checked by simulation on the real grid."""
+        import torch
+        a, ap, oma = m.SCHEDULES["linear"]
+        S, R = 100, 3000
+        gen = torch.Generator().manual_seed(7)
+        grids = [m.example_time_grid(1337, i, S, "unbiased") for i in range(R)]
+        mp = torch.tensor([[m.mask_prob(a, ap, oma, t) for t in g] for g in grids])       # [R, S]
+        w = torch.tensor([[m.sample_weight(a, ap, oma, t, "unbiased", None) for t in g] for g in grids])
+        X = w * (torch.rand(R, S, generator=gen) < mp).float()                            # CE = 1, K = 1
+        var_true = X.mean(dim=1).var(unbiased=True).item()
+        est = [m.mc_variance_estimators(X[r].tolist()) for r in range(R)]
+        v_sd2 = sum(e["var_sd2_over_s"] for e in est) / R
+        v_sys = sum(e["var_successive_differences"] for e in est) / R
+        self.assertLess(abs(v_sys / var_true - 1), 0.10, (v_sys, var_true))
+        self.assertGreater(v_sd2 / var_true, 1.05, (v_sd2, var_true))                      # conservative
+    def test_samples_below_two_are_rejected(self):
+        """R7-F3: with S=1 the sample SD is 0 and the MC error would be reported as 0."""
+        import subprocess, sys
+        r = subprocess.run([sys.executable, "scripts/mdlm_elbo_eval.py", "--checkpoint", "x", "--samples", "1",
+                            "--output", "/tmp/never.json"], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("--samples", r.stderr)
+
+    def test_mc_se_unavailable_under_a_shared_grid(self):
+        """R7-F2: under shared-v2 every example sees the SAME grid; its error is common to all
+        examples and cannot be estimated from within-example spread -> NaN, with a note."""
+        self.assertTrue(all(math.isnan(x) for x in m.ratio_mc_se([(1.0, 1, 5, 0.3, 0.4)], 100, time_grid="shared-v2")))
+        self.assertAlmostEqual(m.ratio_mc_se([(1.0, 1, 5, 0.3, 0.4)], 100, time_grid="per-example")[0], 0.04, places=12)
+
+    def test_cap_loss_table_is_cap_aware(self):
+        """R7-F4: the metadata's loss figures must follow the configured cap."""
+        t20 = m.cap_loss_table(20.0)
+        self.assertAlmostEqual(t20["single_token_linear"], 2.500, places=3)
+        self.assertAlmostEqual(t20["single_token_quadratic"], 4.836, places=3)
+        self.assertAlmostEqual(t20["two_token_single_mask_linear"], 4.917, places=3)
+        self.assertAlmostEqual(t20["two_token_fully_masked_linear"], 0.0833, places=3)
+        self.assertAlmostEqual(m.cap_loss_table(2.0)["single_token_linear"], 25.000, places=3)
 
 
 class RatioStandardError(unittest.TestCase):
