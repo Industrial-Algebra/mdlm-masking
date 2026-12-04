@@ -245,6 +245,42 @@ class MdlmTrainerTests(unittest.TestCase):
         # Should have all tokens masked or the remainder preserved
         self.assertEqual(len(corrupted), 10)
 
+class StructuralGateScopeTests(unittest.TestCase):
+    """Erratum 16: the released gate is a PARTIAL veto (first 200 IDs + an explicit list +
+    specials = 29 IDs with the Qwen2 tokenizer). `--structural-gate full` scans the whole
+    vocabulary; `v2` (the default) reproduces the released set exactly."""
+
+    class _Tok:
+        def __init__(self, n=2000):
+            self.n = n
+            self.all_special_ids = [n - 1, n - 2]
+            self.mask_token_id = n - 1
+        def __len__(self):
+            return self.n
+        def encode(self, text, add_special_tokens=False):
+            return {".\n": [13, 198], ".": [13], "\n": [198], " ": [220], "...": [1112]}.get(text, [len(text) % self.n])  # ".\n" encodes as two IDs, as with Qwen2 — which is why the merged token 7 is missed by the v2 gate
+        def decode(self, ids):
+            # punctuation-leading tokens scattered across the vocabulary, plus ordinary ones
+            return {13: ".", 624: ".\n", 220: " ", 1112: "...", 659: " .", 496: "..", 900: "?!"}.get(ids[0], "word")
+
+    def test_v2_gate_is_the_released_partial_set_and_full_covers_the_vocabulary(self):
+        m = MODULE
+        tok = self._Tok()
+        v2 = m.build_skip_token_ids(tok, structural_gate="v2")
+        full = m.build_skip_token_ids(tok, structural_gate="full")
+        self.assertEqual(m.build_skip_token_ids(tok), v2)                       # default = released behaviour
+        for tid in (13, 198, 220, 1999, 1998):                                      # explicit list + specials: both
+            self.assertIn(tid, v2); self.assertIn(tid, full)
+        for tid in (624, 659, 496, 1112, 900):                                   # beyond the first 200 IDs: only full
+            self.assertNotIn(tid, v2)
+            self.assertIn(tid, full)
+        self.assertLess(len(v2), len(full))
+
+    def test_unknown_gate_scope_is_rejected(self):
+        m = MODULE
+        with self.assertRaises(ValueError):
+            m.build_skip_token_ids(self._Tok(), structural_gate="everything")
+
 
 if __name__ == "__main__":
     unittest.main()

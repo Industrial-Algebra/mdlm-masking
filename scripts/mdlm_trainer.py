@@ -163,10 +163,22 @@ def corrupt_blocks(
     return corrupted, positions
 
 
-def build_skip_token_ids(tokenizer: Any) -> frozenset[int]:
+STRUCTURAL_GATE_PUNCTUATION = (".", ",", "?", "!", ";", ":", "(", ")", "[", "]", "{", "}",
+                                '"', "'", "-", "\u2013", "\u2014", "\u2026", "`")
+
+
+def build_skip_token_ids(tokenizer: Any, structural_gate: str = "v2") -> frozenset[int]:
     """Return the set of token IDs that should never be masked.
 
     Includes punctuation, whitespace, and special tokens.
+
+    structural_gate="v2"   (default) reproduces the RELEASED checkpoints' gate exactly: the
+                           first 200 token IDs are scanned for a punctuation-leading decode,
+                           plus the explicit list below and the special tokens (29 IDs with
+                           the Qwen2 tokenizer; 6,140 period-leading tokens remain maskable --
+                           README erratum 16).
+    structural_gate="full" scans the WHOLE vocabulary for tokens whose decoded text starts
+                           with punctuation: the vocabulary-wide veto the v2 paper describes.
     """
     skip_texts = {
         ".", ",", "?", "!", ";", ":", "(", ")", "[", "]", "{", "}",
@@ -177,13 +189,19 @@ def build_skip_token_ids(tokenizer: Any) -> frozenset[int]:
     for text in skip_texts:
         ids = tokenizer.encode(text, add_special_tokens=False)
         skip_ids.update(ids)
-    # Include any of the FIRST 200 token IDs that starts with punctuation (a partial veto:
-    # 6,140 period-leading tokens beyond them remain maskable with the Qwen2 tokenizer --
-    # README erratum 16; the v2 checkpoints were trained with exactly this set)
-    for tid in range(min(200, len(tokenizer))):
+    if structural_gate == "v2":
+        # the FIRST 200 token IDs only (a partial veto: 6,140 period-leading tokens beyond
+        # them remain maskable with the Qwen2 tokenizer -- README erratum 16; the v2
+        # checkpoints were trained with exactly this set)
+        scan, punct = range(min(200, len(tokenizer))), (".", ",", "?", "!", ";", ":", "(", "[", "{", '"', "'", "-")
+    elif structural_gate == "full":
+        scan, punct = range(len(tokenizer)), STRUCTURAL_GATE_PUNCTUATION
+    else:
+        raise ValueError(f"unknown structural gate scope: {structural_gate!r} (v2 | full)")
+    for tid in scan:
         decoded = tokenizer.decode([tid])
         stripped = decoded.strip()
-        if not stripped or stripped[0] in (".", ",", "?", "!", ";", ":", "(", "[", "{", '"', "'", "-"):
+        if not stripped or stripped[0] in punct:   # punctuation-leading or whitespace-only decodes
             skip_ids.add(tid)
     # Also skip special tokens and the mask token itself
     skip_ids.update(tokenizer.all_special_ids)
@@ -376,6 +394,7 @@ def build_training_config(args: argparse.Namespace) -> dict[str, Any]:
         "epochs": args.epochs,
         "batch_size": args.batch_size,
         "mask_ratio": args.mask_ratio,
+        "structural_gate": getattr(args, "structural_gate", "v2"),
         "mask_schedule": args.mask_schedule,
         "max_length": args.max_length,
         "learning_rate": args.learning_rate,
@@ -635,7 +654,7 @@ def train(args: argparse.Namespace) -> None:
     pad_token_id = tokenizer.pad_token_id
 
     # Pre-compute token IDs to skip during masking (punctuation, special tokens)
-    skip_token_ids = build_skip_token_ids(tokenizer)
+    skip_token_ids = build_skip_token_ids(tokenizer, structural_gate=args.structural_gate)
     # Pre-compute inverse-frequency weights for the structural-frequency
     # product gate (v2 paper naming; v1 called this the "Bayesian min-gate" —
     # the flag name --bayesian-mask is retained for command compatibility)
@@ -978,6 +997,11 @@ def parse_args() -> argparse.Namespace:
                         help="enable multi-GPU distributed training via torchrun")
     parser.add_argument("--no-bayesian-mask", action="store_true",
                         help="disable Bayesian mask (use flat uniform masking)")
+    parser.add_argument("--structural-gate", choices=["v2", "full"], default="v2",
+                        help="scope of the structural (punctuation) veto: v2 = the released "
+                             "checkpoints' partial veto (first 200 IDs + explicit list + specials; "
+                             "29 IDs with Qwen2); full = every token whose decode starts with "
+                             "punctuation (the vocabulary-wide veto the paper describes)")
     parser.add_argument("--bidirectional", action="store_true",
                         help="train with bidirectional attention (4D mask)")
     parser.add_argument("--block-size", type=int, default=0,

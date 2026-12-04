@@ -6,8 +6,11 @@
 #   Qwen2-1.5B-Instruct, bidirectional, local C4, cosine schedule, mask_ratio
 #   0.15, max_length 256, batch 4, 100000 steps, seed 42.
 #
-#   CELL=gated   -> structural-frequency gate ON  (trainer default)
-#   CELL=uniform -> --no-bayesian-mask            (gate OFF, uniform)
+#   CELL=gated       -> structural-frequency gate ON  (trainer default: the RELEASED partial veto,
+#                       first 200 IDs + explicit list, 29 IDs -- README erratum 16)
+#   CELL=gated-full  -> --structural-gate full      (vocabulary-wide punctuation veto; the
+#                       gate the v2 paper DESCRIBES; new experiment, 2026-12-04)
+#   CELL=uniform     -> --no-bayesian-mask            (gate OFF, uniform)
 #
 # Usage:
 #   CELL=gated   scripts/run_ablation_cell.sh                # one cell, ~16.5h
@@ -67,7 +70,7 @@ run_cell () {
   local out="artifacts/generated/$name"
   local log="logs/${name}.log"
   local gate="gated"; local a
-  for a in "${extra[@]}"; do [ "$a" = "--no-bayesian-mask" ] && gate="uniform"; done
+  for a in "${extra[@]}"; do [ "$a" = "--no-bayesian-mask" ] && gate="uniform"; [ "$a" = "--structural-gate" ] && gate="gated-full"; done
 
   echo "=================================================================="
   echo "[$(date)] cell: $name  (gate=$gate, attention=bidirectional, steps=$STEPS)"
@@ -109,8 +112,9 @@ manifest = {
     "weight_decay": 0.01, "warmup_steps": 100, "max_steps": int(steps), "seed": 42,
     "host": socket.gethostname(),
     "only_difference_vs_sibling": (
-        "--no-bayesian-mask (gate OFF)" if gate == "uniform"
-        else "(none; structural-frequency gate ON by default)"),
+        "--no-bayesian-mask (gate OFF)" if gate == "uniform" else
+        "--structural-gate full (vocabulary-wide punctuation veto; the released gated cell used the v2 partial veto)" if gate == "gated-full" else
+        "(none; structural-frequency gate ON by default = the v2 partial veto)"),
     "recorded_utc": datetime.datetime.utcnow().isoformat() + "Z",
 }
 os.makedirs(out, exist_ok=True)
@@ -122,6 +126,7 @@ PY
 
 case "$CELL" in
   gated)   run_cell ablation-gated-bidir-1.5b ;;
+  gated-full) run_cell ablation-gated-full-bidir-1.5b --structural-gate full ;;
   uniform) run_cell ablation-uniform-bidir-1.5b --no-bayesian-mask ;;
   both)    run_cell ablation-gated-bidir-1.5b
            run_cell ablation-uniform-bidir-1.5b --no-bayesian-mask ;;
