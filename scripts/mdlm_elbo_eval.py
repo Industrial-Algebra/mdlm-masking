@@ -522,8 +522,27 @@ def elbo_for_example(model, whole_ids, n_ctx, mp_vec, w_vec, seed, ex_idx):
 # ----------------------------------------------------------------------- main
 def ppl_of(nelbo_per_token):
     """exp of the reported NELBO -- never silently capped (a cap at exp(20) used to hide
-    large values; floats are fine up to exp(709))."""
-    return math.exp(nelbo_per_token)
+    large values). Beyond exp(709) the float range ends: the result is inf, and the run must
+    still write its JSON (an OverflowError here once aborted a run before the output)."""
+    try:
+        return math.exp(nelbo_per_token)
+    except OverflowError:
+        return float("inf")
+
+
+def bits_per(encoded, conts, nelbo_total):
+    """(bits per scored token, bits per scored character) for a schedule.
+
+    R10-F1: the v2 paper (and the v2 JSON field 'bpc') reported bits per TOKEN as 'bpc'.
+    Bits per character -- what 'bpc' normally means on LAMBADA -- divides by the scored
+    continuations' characters (the continuation includes its leading space). Examples with
+    no continuation token are unscored and contribute to neither denominator."""
+    ln2 = math.log(2)
+    toks = sum(max(0, len(w) - min(nc, len(w))) for w, nc in encoded)
+    chars = sum(len(c) for (w, nc), c in zip(encoded, conts) if len(w) - min(nc, len(w)) > 0)
+    if toks == 0 or chars == 0:
+        return float("nan"), float("nan")
+    return nelbo_total / ln2 / toks, nelbo_total / ln2 / chars
 
 
 def schedule_invariance(lin, quad):
@@ -667,6 +686,7 @@ def main():
             se_unweighted = math.sqrt(sum((x - m) ** 2 for x in per_tok) / (n - 1) / n)
         else:
             m, se_unweighted = mean_per_tok, float("nan")
+        _, bpc_char = bits_per(encoded, [c for _, c in data], tot_nelbo)
         sched_res = {
             "mean_nelbo_per_token": mean_per_tok, "se": se,
             "se_method": "example-cluster delta-method SE of the token-weighted ratio sum(NELBO_i)/sum(K_i) "
@@ -683,7 +703,9 @@ def main():
                                    if args.time_grid == "shared-v2" else ""),
             "unweighted_mean_nelbo_per_token": m, "se_unweighted_mean": se_unweighted,
             "per_example": [list(x) for x in per_ex],
-            "bpc": mean_per_tok / LN2, "ppl": ppl_of(mean_per_tok),
+            "bits_per_token": mean_per_tok / LN2, "bits_per_character": bpc_char,
+            "bits_per_character_note": "scored continuations' characters incl. leading space; the v2 paper's 'bpc' was bits per TOKEN",
+            "ppl": ppl_of(mean_per_tok), "ppl_note": "exp of the reported NELBO; inf if beyond float range",
             "mean_nelbo_per_example": tot_nelbo / n,
             "total_tokens": tot_tokens, "total_masked": tot_masked,
             "mean_continuation_tokens": tot_tokens / n, "elapsed_sec": time.time() - t0,
@@ -692,7 +714,7 @@ def main():
         ppl_label = "PPL(NELBO estimate)" if is_ub else "PPL(capped; biased low; not a bound)"
         print(f"[{sched}] per-token NELBO = {mean_per_tok:.4f} (cluster SE {se:.4f}, MC SE {se_mc:.4f}, "
               f"MC SE conservative {se_mc_cons:.4f})  "
-              f"bpc = {mean_per_tok/LN2:.4f}  {ppl_label} = {ppl_of(mean_per_tok):.3f}  "
+              f"bits/token = {mean_per_tok/LN2:.4f}  bits/char = {bpc_char:.4f}  {ppl_label} = {ppl_of(mean_per_tok):.3f}  "
               f"[{time.time()-t0:.0f}s]", flush=True)
 
     if args.batch_schedule:

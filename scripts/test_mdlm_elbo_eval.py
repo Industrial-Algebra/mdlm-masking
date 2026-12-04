@@ -511,6 +511,21 @@ class OutputFields(unittest.TestCase):
         self.assertAlmostEqual(m.ppl_of(21.0), math.exp(21.0), places=6)
         self.assertAlmostEqual(m.ppl_of(3.0), math.exp(3.0), places=12)
 
+    def test_ppl_overflows_to_inf_without_raising(self):
+        """R10-F2: a finite NELBO of 710 must not abort the run before the JSON is written."""
+        self.assertEqual(m.ppl_of(710.0), float("inf"))
+        self.assertEqual(m.ppl_of(2000.0), float("inf"))
+
+    def test_bits_per_token_and_per_character_are_different_quantities(self):
+        """R10-F1: the paper's 'bpc' (4.76 / 5.64) is bits per TOKEN; bits per CHARACTER for the
+        LAMBADA continuations (1.26 tokens each, 6.67 chars each incl. the leading space) is
+        ~0.90 / 1.07. The JSON must name both."""
+        enc = [([1, 2, 3, 4], 2), ([5, 6, 7], 1), ([8], 1)]            # K = 2, 2, 0
+        conts = [" Paris", " is hot", ""]                                # 6 and 7 chars; the K=0 one unscored
+        per_tok, per_char = m.bits_per(enc, conts, nelbo_total=10.0 * math.log(2))
+        self.assertAlmostEqual(per_tok, 10.0 / 4, places=12)            # 10 bits over 4 scored tokens
+        self.assertAlmostEqual(per_char, 10.0 / 13, places=12)          # 10 bits over 13 scored chars
+
     def test_schedule_invariance_unavailable_when_both_zero(self):
         inv = m.schedule_invariance(0.0, 0.0)
         self.assertTrue(math.isnan(inv["rel_disagreement"]))

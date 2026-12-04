@@ -269,9 +269,10 @@ next revision. The code and records in this repository are the corrected stateme
    (capitals n = 12). The gold set has 12 capital prompts; uniform emits a bare period on
    12/12.
 10. **The attention regime is described inconsistently, and metrics B and C used different
-    ones.** §3.1 ("bidirectional training, causal inference"; "bidirectional training attention
-    with causal inference-time attention") and the Limitations ("bidirectional training with
-    causal inference") are contradicted by §5's "no right context at training time": the
+    ones.** §1 and §3.1 ("bidirectional training, causal inference"; "bidirectional training
+    attention with causal inference-time attention") and §5.5's "Attention regime" item
+    ("bidirectional training with causal inference") are contradicted by §3.4's "no right
+    context at training time": the
     released protocol trains both cells with **bidirectional** attention
     (`bidirectional_forward` in `scripts/mdlm_trainer.py`). At inference, the generative
     sampler (metric C) does use the model's native **causal** attention, as stated — but the
@@ -286,8 +287,8 @@ next revision. The code and records in this repository are the corrected stateme
     completed count by one: the trainer caps each of three epochs at 33,333 steps and the
     scheduler's `_step_count` includes its initialization step
     (`artifacts/ablation-*/run-provenance.json`, `optimizer_steps_completed: 99999`).
-12. **The NELBO gap's significance and cap-robustness are asserted, not shown.** §5.2
-    defines `z` from "per-example bootstrap standard errors" with |z| ≥ 2 "significant"
+12. **The NELBO gap's significance and cap-robustness are asserted, not shown.** §5's
+    preamble defines `z` from "per-example bootstrap standard errors" with |z| ≥ 2 "significant"
     and the Limitations say of the NELBO numbers "Differences and their significance are
     valid; ... A variance cap (w ≤ 20) biases absolute NELBO down slightly; the gap is
     cap-robust." Those standard errors were for a different estimand and omitted the shared
@@ -297,13 +298,22 @@ next revision. The code and records in this repository are the corrected stateme
     bootstrap SEs, which have no time grid and are not affected by erratum 8.) The
     re-evaluation reports the example-cluster and Monte-Carlo standard errors of the ratio
     and will settle the gap directly.
-13. **The frequency-gate worked example is false.** Appendix B says "``the'' (count ~10⁷)
+13. **The frequency-gate worked example is false.** §4.3 ("Frequency Gate") says "``the'' (count ~10⁷)
     receives ≈ 0.14; ``Paris'' (count ~10³) receives ≈ 0.85." The implemented gate is
     `w(t) = 1 / (1 + ln(count(t) + 1))` (`build_token_weights` in
     `scripts/mdlm_trainer.py`), which gives **0.058** and **0.126**. The direction is right
     (common tokens masked less) but the two figures are not consistent with any single
     formula (0.14 is 1/log₁₀(10⁷); 0.85 is 1 − 1/ln(10³)), and the gate's effective range is
-    much narrower than the appendix implies.
+    much narrower than the text implies.
+14. **"bpc" is bits per token, not per character.** The §5.2 table reports "bpc" 4.76 / 5.64
+    (and the v2 JSON field `bpc` holds the same): those are NELBO/ln 2, i.e. **bits per
+    token**. Bits per *character* over the scored LAMBADA continuations (1.26 tokens, 6.67
+    characters each, leading space included) is **0.900 / 1.066**. The new outputs name both
+    (`bits_per_token`, `bits_per_character`).
+15. **Two prose overstatements about metric C.** §3.2 says uniform emits a bare period
+    "regardless of prompt"; it does so on 33/40 (82.5%), as Table 1 itself reports. §6.2 says
+    early stopping yields "1–3-token factual answers"; in the gated reproduction 10 of the 38
+    matched answers exceed three tokens (lengths 2–8; mean 3.2).
 
 ## The Finding
 
