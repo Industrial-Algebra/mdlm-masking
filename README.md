@@ -12,7 +12,8 @@ Industrial Algebra, 2026).
 This repository contains the code, the evaluation sets, and the evaluation result
 records behind the paper: fine-tuning a pretrained autoregressive language model as
 a masked diffusion language model (MDLM) with a **structural-frequency mask gate**
-(never mask punctuation; mask rare tokens more), and the evaluation protocol that
+(never mask the common punctuation tokens — a *partial* veto, erratum 16; mask rare tokens
+more), and the evaluation protocol that
 shows the gate is a generative-quality lever while leaving standard benchmarks
 statistically unchanged.
 
@@ -257,8 +258,10 @@ next revision. The code and records in this repository are the corrected stateme
 8. **The standard errors do not describe the reported estimate.** v2 drew its 100 sampling
    times once and shared them across all examples, so the per-example bootstrap SEs omit
    the time grid's integration error, which is common to every example. With the v2
-   estimator and seed the shared grid shifts a constant-CE estimate by −0.9% (linear) and
-   +2.0% (quadratic); across seeds its SD is 1.5% and 5.7%. The SEs are, in addition, those
+   estimator and seed the shared grid shifts a constant-CE estimate by −0.9% under the
+   linear schedule (0.9667 vs its own expectation 0.975) and **+4.6%** under the quadratic
+   (0.9950 vs 0.9516 — an earlier version of this erratum divided by the linear target and
+   said +2.0%); across seeds its SD is 1.5% and 5.9%, each relative to its own expectation. The SEs are, in addition, those
    of the *unweighted* mean of per-example values, while the reported NELBO is the
    token-weighted ratio Σ NELBOᵢ / Σ Kᵢ — a different estimand once continuation lengths
    differ (mean 1.26 tokens here). Read the paper's SEs as across-example dispersion of a
@@ -314,6 +317,17 @@ next revision. The code and records in this repository are the corrected stateme
     "regardless of prompt"; it does so on 33/40 (82.5%), as Table 1 itself reports. §6.2 says
     early stopping yields "1–3-token factual answers"; in the gated reproduction 10 of the 38
     matched answers exceed three tokens (lengths 2–8; mean 3.2).
+16. **The structural gate is a partial veto, not a vocabulary-wide one.** §4.1's table says
+    `s(t) = 0 if t ∈ punctuation` ("Periods never masked") and §4.2 says "any token decoding
+    to a string starting with punctuation is excluded". The implementation
+    (`build_skip_token_ids`, `scripts/mdlm_trainer.py`) scans only token IDs 0–199 plus a
+    short explicit list of punctuation strings and the special tokens — 29 protected IDs in
+    all. With the checkpoints' tokenizer, 6,141 tokens decode to a string starting with a
+    period and **6,140 of them are maskable**, including `.\n` (624), ` .` (659), `..` (496)
+    and `...` (1112); the bare `.` (13) and the space token are protected, which covers most
+    sentence ends in the training text. The checkpoints were trained with this gate; the
+    description must say what it is, and any v3 claim about "never masking periods" is a
+    claim about those 29 IDs.
 
 ## The Finding
 

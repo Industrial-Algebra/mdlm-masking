@@ -1,5 +1,5 @@
 {
- "generated": "2026-12-04T00:18:21+00:00",
+ "generated": "2026-12-04T01:49:27+00:00",
  "checkpoints": {
   "gated": "artifacts/generated/ablation-gated-bidir-1.5b/checkpoint",
   "uniform": "artifacts/generated/ablation-uniform-bidir-1.5b/checkpoint"

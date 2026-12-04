@@ -38,10 +38,10 @@ gl = g["schedules"]["linear"]["mean_nelbo_per_token"]
 ul = u["schedules"]["linear"]["mean_nelbo_per_token"]
 import math
 print("\n=== MDLM NELBO (metric B) -- LAMBADA, linear schedule ===")
-print(f"{'cell':<10} {'per-tok NELBO':>14} {'bpc':>8} {'PPL(NELBO est.)':>16}")
+print(f"{'cell':<10} {'per-tok NELBO':>14} {'bits/tok':>8} {'PPL(NELBO est.)':>16}")
 for name, r in [("gated", g), ("uniform", u)]:
     s = r["schedules"]["linear"]
-    print(f"{name:<10} {s['mean_nelbo_per_token']:>14.4f} {s['bpc']:>8.4f} {s['ppl']:>10.3f}")
+    print(f"{name:<10} {s['mean_nelbo_per_token']:>14.4f} {s['bits_per_token']:>8.4f} {s['ppl']:>10.3f}")
 gap = gl - ul
 print(f"\ngated-uniform per-token NELBO gap = {gap:+.4f}  "
       f"(gated {'lower/better' if gap < 0 else 'HIGHER/worse'})")

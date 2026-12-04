@@ -393,8 +393,9 @@ class ResumablePartialResults(unittest.TestCase):
         self.assertEqual(f1, m.checkpoint_fingerprint(ck))                       # stable
         open(os.path.join(ck, "model.safetensors"), "wb").write(b"weights-v2")   # same path, new weights
         self.assertNotEqual(f1, m.checkpoint_fingerprint(ck))
+        f2 = m.checkpoint_fingerprint(ck)
         json.dump({"a": 2}, open(os.path.join(ck, "config.json"), "w"))          # config change counts too
-        f3 = m.checkpoint_fingerprint(ck); self.assertNotEqual(f3, m.checkpoint_fingerprint(ck)[:0] + f1)
+        self.assertNotEqual(m.checkpoint_fingerprint(ck), f2)                     # R11-F4: compared with the digest immediately before
         enc = [([1, 2, 3], 1), ([4, 5], 1)]
         id1 = m.experiment_identity(ck, 0.05, 20.0, enc, 100, "u", "bf16", "per-example", 1, "linear")
         open(os.path.join(ck, "model.safetensors"), "wb").write(b"weights-v3")
