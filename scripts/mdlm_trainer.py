@@ -80,7 +80,10 @@ def corrupt_sequence(
         p_mask(t) = mask_ratio × min(skip_gate(t), freq_gate(t))
 
     where:
-        skip_gate(t) = 0 if t ∈ skip_ids, else 1  (structural: never mask punct)
+        skip_gate(t) = 0 if t ∈ skip_ids, else 1  (structural: a PARTIAL veto -- the first
+                                                    200 token IDs, an explicit punctuation
+                                                    list and the special tokens; 29 IDs with
+                                                    the Qwen2 tokenizer, see README erratum 16)
         freq_gate(t) = w[t]  (frequency: common words mask less)
 
     The min operation requires both gates to allow masking.
@@ -174,7 +177,9 @@ def build_skip_token_ids(tokenizer: Any) -> frozenset[int]:
     for text in skip_texts:
         ids = tokenizer.encode(text, add_special_tokens=False)
         skip_ids.update(ids)
-    # Include any token that starts with punctuation
+    # Include any of the FIRST 200 token IDs that starts with punctuation (a partial veto:
+    # 6,140 period-leading tokens beyond them remain maskable with the Qwen2 tokenizer --
+    # README erratum 16; the v2 checkpoints were trained with exactly this set)
     for tid in range(min(200, len(tokenizer))):
         decoded = tokenizer.decode([tid])
         stripped = decoded.strip()

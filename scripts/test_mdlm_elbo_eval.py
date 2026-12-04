@@ -4,10 +4,13 @@
 The published v2 numbers were produced by the CAPPED estimator (weight cap
 1/t_min, t_min=0.05). These tests pin what each estimator is:
 
-* capped   -- reproduces the v2 numbers; biased LOW by a MODEL-DEPENDENT amount
-              (exactly 2.5% of the NELBO for one token; about (single-masked CE)/40
-              per token for K tokens); NOT an upper bound; NOT schedule-invariant;
-              NOT a common factor across models (can reverse a small gap).
+* capped   -- replays the v2 EXPERIMENT (with --time-grid shared-v2 --dtype bf16; the v2
+              realization also depended on bf16 kernel behaviour); biased LOW by a model-,
+              schedule- and pattern-dependent amount (for the v2 cap 20: 2.500% of the NELBO
+              for one token under the linear schedule, 4.836% under the quadratic; 4.92% vs
+              0.083% on the single- vs fully-masked patterns of two tokens; 25% for one token
+              at cap 2); NOT an upper bound; NOT schedule-invariant; NOT a common factor
+              across models or schedules (no unconditional bound on the differential bias).
 * unbiased -- importance-sampled (Beta(1/2,1) proposal); E[estimate] = NELBO.
               The NELBO is an upper bound on the NLL; a finite-sample ESTIMATE
               of it is not a certified bound.

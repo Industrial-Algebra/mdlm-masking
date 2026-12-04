@@ -1,5 +1,7 @@
 # Don't Mask That Period: Structural-Frequency Masking for Causal Masked Diffusion Language Models
 
+> **Historical draft (v2).** Kept as published. It contains claims the release records contradict — sixteen of them are listed, with the corrections, in the README's "Known errata" section (in particular: the structural gate is a *partial* veto, "bpc" is bits per token, the frequency-gate example is false, and the NELBO numbers are not upper bounds). Read this document with that list open.
+
 **Justin Elliott Cobb** · Industrial Algebra · November 2026 (v2 — evidence revision)
 
 > v2 note: this revision supersedes the July 2026 v1. It replaces the informal
