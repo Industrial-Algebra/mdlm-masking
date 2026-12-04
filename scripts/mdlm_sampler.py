@@ -506,7 +506,7 @@ def parse_args() -> argparse.Namespace:
                         help="path to saved MDLM checkpoint directory")
     parser.add_argument("--dtype", choices=["bf16", "float32"], default=None,
                         help="model dtype (default: the checkpoint's stored dtype). float32 is "
-                             "kernel/batch-invariant for the bidirectional forward; bf16 is not.")
+                             "kernel/batch-invariant to within 0.02% for the bidirectional forward; bf16 is not.")
     parser.add_argument("--prompt", default="The capital of France is")
     parser.add_argument("--prompts-file",
                         help="JSONL file with prompts (for batch sampling)")

@@ -175,7 +175,9 @@ def time_grids(mode, seed, n_examples, samples, estimator):
     """All per-example time grids under a named time-grid DESIGN.
 
     per-example : example_time_grid() for each example (the default; the across-example SE
-                  is then the total Monte Carlo error).
+                  draws a stratified grid per example (default): each example owns its grid, so the
+                  grid's error averages across examples; the within-example MC error is reported
+                  separately as se_monte_carlo, and `se` is the example-cluster SE).
     shared-v2   : the ONE unstratified grid v2 drew with random.Random(f"{seed}-tgrid")
                   for every example -- replays v2's experiment, common grid error included.
     """
@@ -329,12 +331,15 @@ def cap_loss_table(w_cap, n=200000):
 
 
 def checkpoint_fingerprint(checkpoint):
-    """sha256 over the checkpoint's defining files BY CONTENT (config, generation config,
-    tokenizer config, every model weight shard) -- so that replacing the weights at the same
-    path changes the identity. A 3 GB shard takes a few seconds; a 5-hour run does not notice."""
+    """sha256 over the checkpoint's files BY CONTENT, excluding training-only state
+    (optimizer.pt, scheduler.pt): config, every weight shard, tokenizer (the mask token id
+    lives there), chat template, added tokens -- so that replacing the weights or the
+    tokenizer at the same path changes the identity. A 3 GB shard takes a few seconds."""
     h = hashlib.sha256()
+    # everything except training-only state (optimizer.pt, scheduler.pt): config, weights,
+    # tokenizer (the mask token id lives there), chat template, added tokens
     files = sorted(f for f in os.listdir(checkpoint)
-                   if f in ("config.json", "generation_config.json", "tokenizer_config.json") or f.endswith(".safetensors"))
+                   if f not in ("optimizer.pt", "scheduler.pt") and os.path.isfile(os.path.join(checkpoint, f)))
     if not any(f.endswith(".safetensors") for f in files):
         raise FileNotFoundError(f"no model weight shards in {checkpoint}")
     for f in files:
@@ -515,6 +520,22 @@ def elbo_for_example(model, whole_ids, n_ctx, mp_vec, w_vec, seed, ex_idx):
 
 
 # ----------------------------------------------------------------------- main
+def ppl_of(nelbo_per_token):
+    """exp of the reported NELBO -- never silently capped (a cap at exp(20) used to hide
+    large values; floats are fine up to exp(709))."""
+    return math.exp(nelbo_per_token)
+
+
+def schedule_invariance(lin, quad):
+    """Relative disagreement between the linear and quadratic schedule estimates. With both
+    estimates zero (an all-unmasked realization) the ratio is undefined -> unavailable."""
+    if max(lin, quad) <= 0:
+        return {"linear": lin, "quad": quad, "rel_disagreement": float("nan"), "ok": None,
+                "note": "unavailable: both schedule estimates are zero (no token was ever masked)"}
+    rel = abs(lin - quad) / max(lin, quad)
+    return {"linear": lin, "quad": quad, "rel_disagreement": rel, "ok": rel < 0.10}
+
+
 def main():
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from mdlm_lm_eval_model import MDLMEvalLM  # noqa: E402
@@ -545,7 +566,7 @@ def main():
                     help="model dtype. bf16 = the v2 regime. WARNING: in bf16 this model's "
                          "BIDIRECTIONAL forward is numerically unstable (same input, token CE "
                          "differing by tens of percent across attention kernels and batch shapes); "
-                         "float32 is kernel/batch-invariant and is the reference for new numbers.")
+                         "float32 is kernel/batch-invariant to within 0.02% (precision_probe.py) and is the reference for new numbers.")
     ap.add_argument("--batch-schedule", action="store_true", help="also run quad schedule (invariance check)")
     ap.add_argument("--output", required=True)
     ap.add_argument("--save-every", type=int, default=500,
@@ -662,7 +683,7 @@ def main():
                                    if args.time_grid == "shared-v2" else ""),
             "unweighted_mean_nelbo_per_token": m, "se_unweighted_mean": se_unweighted,
             "per_example": [list(x) for x in per_ex],
-            "bpc": mean_per_tok / LN2, "ppl": math.exp(min(mean_per_tok, 20.0)),
+            "bpc": mean_per_tok / LN2, "ppl": ppl_of(mean_per_tok),
             "mean_nelbo_per_example": tot_nelbo / n,
             "total_tokens": tot_tokens, "total_masked": tot_masked,
             "mean_continuation_tokens": tot_tokens / n, "elapsed_sec": time.time() - t0,
@@ -671,17 +692,16 @@ def main():
         ppl_label = "PPL(NELBO estimate)" if is_ub else "PPL(capped; biased low; not a bound)"
         print(f"[{sched}] per-token NELBO = {mean_per_tok:.4f} (cluster SE {se:.4f}, MC SE {se_mc:.4f}, "
               f"MC SE conservative {se_mc_cons:.4f})  "
-              f"bpc = {mean_per_tok/LN2:.4f}  {ppl_label} = {math.exp(min(mean_per_tok,20)):.3f}  "
+              f"bpc = {mean_per_tok/LN2:.4f}  {ppl_label} = {ppl_of(mean_per_tok):.3f}  "
               f"[{time.time()-t0:.0f}s]", flush=True)
 
     if args.batch_schedule:
         lin = results["schedules"]["linear"]["mean_nelbo_per_token"]
         quad = results["schedules"]["quad"]["mean_nelbo_per_token"]
-        rel = abs(lin - quad) / max(lin, quad)
-        results["schedule_invariance"] = {"linear": lin, "quad": quad,
-                                          "rel_disagreement": rel, "ok": rel < 0.10}
-        print(f"[invariance] linear={lin:.4f} quad={quad:.4f} rel={rel:.3%} -> "
-              f"{'OK' if rel < 0.10 else 'CHECK (bug?)'}", flush=True)
+        inv = schedule_invariance(lin, quad)
+        results["schedule_invariance"] = inv
+        verdict = "unavailable" if inv["ok"] is None else ("OK" if inv["ok"] else "CHECK (bug?)")
+        print(f"[invariance] linear={lin:.4f} quad={quad:.4f} rel={inv['rel_disagreement']:.3%} -> {verdict}", flush=True)
 
     os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok=True)
     with open(args.output, "w") as f:

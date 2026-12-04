@@ -297,6 +297,13 @@ next revision. The code and records in this repository are the corrected stateme
     bootstrap SEs, which have no time grid and are not affected by erratum 8.) The
     re-evaluation reports the example-cluster and Monte-Carlo standard errors of the ratio
     and will settle the gap directly.
+13. **The frequency-gate worked example is false.** Appendix B says "``the'' (count ~10⁷)
+    receives ≈ 0.14; ``Paris'' (count ~10³) receives ≈ 0.85." The implemented gate is
+    `w(t) = 1 / (1 + ln(count(t) + 1))` (`build_token_weights` in
+    `scripts/mdlm_trainer.py`), which gives **0.058** and **0.126**. The direction is right
+    (common tokens masked less) but the two figures are not consistent with any single
+    formula (0.14 is 1/log₁₀(10⁷); 0.85 is 1 − 1/ln(10³)), and the gate's effective range is
+    much narrower than the appendix implies.
 
 ## The Finding
 

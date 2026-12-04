@@ -487,6 +487,39 @@ class MonteCarloStandardError(unittest.TestCase):
         self.assertAlmostEqual(t20["two_token_fully_masked_linear"], 0.0833, places=3)
         self.assertAlmostEqual(m.cap_loss_table(2.0)["single_token_linear"], 25.000, places=3)
 
+    def test_fingerprint_covers_tokenizer_files(self):
+        """R9-F2: the mask token id comes from the tokenizer; a tokenizer-only change (same
+        weights, same config, same text->ids) must still change the checkpoint identity."""
+        import tempfile, os, json, shutil
+        d = tempfile.mkdtemp(dir=os.environ.get("TMPDIR", "/tmp")); ck = os.path.join(d, "checkpoint"); os.makedirs(ck)
+        json.dump({"a": 1}, open(os.path.join(ck, "config.json"), "w"))
+        open(os.path.join(ck, "model.safetensors"), "wb").write(b"w")
+        open(os.path.join(ck, "tokenizer.json"), "w").write('{"mask_id": 2}')
+        open(os.path.join(ck, "optimizer.pt"), "wb").write(b"opt")   # training-only: excluded
+        f1 = m.checkpoint_fingerprint(ck)
+        open(os.path.join(ck, "optimizer.pt"), "wb").write(b"opt-changed")
+        self.assertEqual(f1, m.checkpoint_fingerprint(ck))              # optimizer state is irrelevant
+        open(os.path.join(ck, "tokenizer.json"), "w").write('{"mask_id": 3}')
+        self.assertNotEqual(f1, m.checkpoint_fingerprint(ck))
+        shutil.rmtree(d)
+
+
+class OutputFields(unittest.TestCase):
+    """R9-F3/F4: output values must be what they claim, or explicitly unavailable."""
+
+    def test_ppl_is_not_silently_capped(self):
+        self.assertAlmostEqual(m.ppl_of(21.0), math.exp(21.0), places=6)
+        self.assertAlmostEqual(m.ppl_of(3.0), math.exp(3.0), places=12)
+
+    def test_schedule_invariance_unavailable_when_both_zero(self):
+        inv = m.schedule_invariance(0.0, 0.0)
+        self.assertTrue(math.isnan(inv["rel_disagreement"]))
+        self.assertIsNone(inv["ok"])
+        self.assertIn("unavailable", inv["note"])
+        inv = m.schedule_invariance(3.30, 3.44)
+        self.assertAlmostEqual(inv["rel_disagreement"], 0.14 / 3.44, places=12)
+        self.assertTrue(inv["ok"])
+
 
 class RatioStandardError(unittest.TestCase):
     """R4-F2: the reported NELBO is the token-weighted ratio Σ nb_i / Σ K_i; its standard
