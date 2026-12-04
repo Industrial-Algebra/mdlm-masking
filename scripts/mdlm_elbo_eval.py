@@ -25,12 +25,12 @@ ESTIMATORS (read this before comparing to the v2 numbers)
 * capped: the estimator behind the PUBLISHED v2 metric-B numbers
   (reports/elbo-{gated,uniform}.json: t_min=0.05, w_cap=20). It truncates
   w(t) at 1/t_min. Its bias is LOW and MODEL-DEPENDENT: for a single-token
-  continuation exactly 2.5% of the NELBO; for K tokens about (mean single-masked
-  CE)/40 per token -- in every case at most ~2.5% of the NELBO, assuming CE grows
-  with co-masking. It is NOT an upper bound (the v2 paper's 'upper bound' label is
-  an erratum), and the two cells' capped scores are NOT related to their NELBOs by
-  a common factor: a comparison of capped scores can, in principle, reverse a
-  small gap (it cannot reverse one larger than the sum of the two bias bounds).
+  continuation exactly 2.5% of the NELBO; for K tokens the loss sits on sparsely-masked
+  patterns and grows with K (single-mask patterns: 4.9% at K=2, 7.3% at K=3, 21.6% at K=10).
+  It is NOT an upper bound (the v2 paper's 'upper bound' label is an erratum), and the
+  two cells' capped scores are NOT related to their NELBOs by a common factor: no
+  unconditional bound on the differential bias exists, so a comparison of capped
+  scores does not certify a ranking. The unbiased re-evaluation does.
   Also not schedule-invariant: under the cap the linear and quadratic schedules
   target different quantities. Kept ONLY to reproduce the v2 numbers.
   See scripts/test_mdlm_elbo_eval.py for the contract.
@@ -223,13 +223,38 @@ def load_partial(path, cfg):
 
 
 def resume_plan(n_examples, state):
-    """(start index, per-example results already done) for a resumed schedule."""
+    """(start index, per-example records already done) for a resumed schedule.
+
+    Validates the checkpoint's structure: 0 <= done <= n_examples, no more records than
+    examples done (K=0 examples are legitimately omitted), every record a numeric triple
+    (NELBO, K, n_masked) with K >= 1 and n_masked >= 0.
+    """
     if not state:
         return 0, []
-    done = int(state["done"])
+    done = state.get("done")
+    if not isinstance(done, int) or isinstance(done, bool) or done < 0:
+        raise ValueError(f"checkpoint has invalid done={done!r}")
     if done > n_examples:
         raise ValueError(f"checkpoint has {done} examples but the dataset has {n_examples}")
-    return done, [list(x) for x in state["per_example"]]
+    recs = state.get("per_example")
+    if not isinstance(recs, list) or len(recs) > done:
+        raise ValueError(f"checkpoint has {len(recs) if isinstance(recs, list) else type(recs).__name__} records for {done} examples done")
+    for r in recs:
+        if not (isinstance(r, (list, tuple)) and len(r) == 3 and all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in r)):
+            raise ValueError(f"malformed per-example record {r!r}")
+        if not (r[1] >= 1 and r[2] >= 0):
+            raise ValueError(f"per-example record out of range {r!r}")
+    return done, [list(x) for x in recs]
+
+
+def experiment_identity(checkpoint, t_min, w_cap, encoded, samples, estimator, dtype, time_grid, seed, schedule):
+    """Everything a resumable checkpoint must agree on. The dataset is fingerprinted by the
+    sha256 of the encoded token ids (not by path or example count: a same-length dataset with
+    different content must not be resumed)."""
+    h = hashlib.sha256(json.dumps([list(map(int, w)) for w, _ in encoded]).encode()).hexdigest()
+    return {"checkpoint": checkpoint, "t_min": t_min, "w_cap": w_cap, "dataset_sha256": h,
+            "n_examples": len(encoded), "samples": samples, "estimator": estimator, "dtype": dtype,
+            "time_grid": time_grid, "seed": seed, "schedule": schedule}
 
 
 def sample_weight(alpha_f, ap_f, oma_f, t, estimator, w_cap):
@@ -260,8 +285,9 @@ def estimator_metadata(estimator):
             "E[estimate] = NELBO. A finite-sample estimate can fall below the NLL "
             "(Monte-Carlo error; 'se' is the across-example standard error)."
             if unbiased else
-            "v2 estimator: weight truncated at 1/t_min. Biased LOW (at most ~2.5% of the "
-            "NELBO, model-dependent); NOT an upper bound; NOT schedule-invariant. "
+            "v2 estimator: weight truncated at 1/t_min. Biased LOW by a model-dependent amount "
+            "(exactly 2.5% of the NELBO for single-token continuations, more for longer ones; "
+            "not a common factor across models); NOT an upper bound; NOT schedule-invariant. "
             "Kept only to replay the v2 experiment (with --time-grid shared-v2); its bias is exactly "
             "2.5% only for single-token continuations and grows with continuation length."
         ),
@@ -400,7 +426,8 @@ def main():
     ap.add_argument("--save-every", type=int, default=500,
                     help="checkpoint per-example results every N examples to <output>.partial.<schedule>.json")
     ap.add_argument("--resume", action="store_true",
-                    help="skip the examples already in a matching checkpoint (same seed/samples/estimator/dtype/grid)")
+                    help="skip the examples already in a matching checkpoint (full experiment identity: "
+                         "checkpoint, cap, dataset fingerprint, seed/samples/estimator/dtype/grid/schedule)")
     args = ap.parse_args()
 
     w_cap = 1.0 / args.t_min
@@ -421,6 +448,7 @@ def main():
     data = load_lambada(args.limit)
     print(f"[elbo] {len(data)} LAMBADA examples; samples={args.samples}; estimator={args.estimator}"
           + (f"; t_min={args.t_min} (w_cap={w_cap:.1f})" if args.estimator == "capped" else ""), flush=True)
+    os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok=True)  # checkpoints live beside the output
 
     encoded = []
     for ctx, cont in data:
@@ -450,8 +478,8 @@ def main():
         tot_masked = 0
         per_tok = []
         per_ex = []  # (NELBO_i, K_i): the reported estimate is the token-weighted ratio
-        cfg = {"schedule": sched, "samples": args.samples, "estimator": args.estimator, "dtype": args.dtype,
-               "time_grid": args.time_grid, "seed": args.seed, "n_examples": len(encoded)}
+        cfg = experiment_identity(args.checkpoint, args.t_min, w_cap, encoded, args.samples, args.estimator,
+                                  args.dtype, args.time_grid, args.seed, sched)
         ppath = partial_path(args.output, sched)
         if args.resume and os.path.exists(ppath):
             start, per_ex = resume_plan(len(encoded), load_partial(ppath, cfg))

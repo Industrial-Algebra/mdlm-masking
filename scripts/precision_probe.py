@@ -6,9 +6,10 @@ Two parts, both on the real checkpoints:
 
   kernel_batch : ONE fixed input (first LAMBADA example, first continuation token masked)
                  is scored under {bf16, fp32} x {sdpa, eager} x batch rows {1, 3, 8}, for the
-                 bidirectional forward (the one metric B and metric C use) and the causal
-                 forward (metric D). If the forward were invariant every number in a row
-                 would be equal. fp32 is; bf16 is not, for the bidirectional forward.
+                 bidirectional forward (the one metric B / the PL evaluation uses) and the causal
+                 forward (the generative sampler's, metric C; also metric D's AR scoring). If the
+                 forward were invariant every number in a row would be equal. fp32 is; bf16 is not,
+                 for the bidirectional forward.
   corpus_60    : the v2 configuration (capped estimator, S=100, seed 1337, SHARED grid as in
                  v2 so the grid error cancels in the ratio) on the first 60 LAMBADA examples,
                  bf16 vs fp32, paired per example.

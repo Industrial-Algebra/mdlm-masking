@@ -135,7 +135,9 @@ ablation checkpoints (see *Checkpoints and run records* below):
    single-mask CE 100 and double-mask CE 0.01 lose 4.9%, not 2.5%); and **not
    schedule-invariant** under the cap (the linear and quadratic schedules target different
    quantities). No unconditional bound on the *differential* bias exists, so the v2 scores
-   do not by themselves certify the ranking; the unbiased re-evaluation does.
+   do not by themselves certify the ranking; the unbiased re-evaluation will (in progress;
+   `elbo-*-fp32-unbiased.json` is not yet in this repository — until then the ranking is
+   uncertified).
    `mdlm_elbo_eval.py` now defaults to an unbiased importance-sampled estimator
    (`--estimator unbiased`: `E[estimate] = NELBO`, finite variance). The NELBO is an upper
    bound on the NLL; a finite-sample *estimate* of it is not a certified bound.
@@ -201,8 +203,8 @@ next revision. The code and records in this repository are the corrected stateme
    as the default estimates a genuine bound; corrected numbers will accompany the
    revision. The cap's bias is exactly 2.5% of the NELBO for single-token continuations and
    larger for longer ones, and it is *not* a common factor across the two cells, so the v2
-   scores do not by themselves certify the ranking — the unbiased re-evaluation does. The
-   gap and its z-score will shift.
+   scores do not by themselves certify the ranking — the unbiased re-evaluation (in
+   progress) will. The gap and its z-score will shift.
 2. **§3.1 "Checkpoints, configs, and run manifests are committed with the evaluation
    [artifacts]."** Exactly one of the three is committed for one cell: the gated cell's
    config and summary. No training-time manifest exists for either run, and the
@@ -230,7 +232,7 @@ next revision. The code and records in this repository are the corrected stateme
    −5.2% (gated) and +0.8% (uniform) — opposite directions. The causal forward deviates by
    +1.3…+4.9% (gated) and −2.6…+3.8% (uniform) in bf16 on the same input; metric D (causal AR
    scoring) has *not* been re-scored in fp32. Metric C's headline is robust (fp32: gated
-   0.975, uniform 0.125).
+   0.975, uniform 0.125) — its sampler runs the causal forward (erratum 10).
 7. **Metric C's generation budget (`--max-new-tokens 8`) is part of the protocol** but is
    stated nowhere in the paper. The v2 command was never recorded and its generation files
    were not kept, so the v2 record was unreproducible from the repository. With
@@ -256,6 +258,19 @@ next revision. The code and records in this repository are the corrected stateme
    ("all eight capital prompts") contradict the per-category line in the same section
    (capitals n = 12). The gold set has 12 capital prompts; uniform emits a bare period on
    12/12.
+10. **The attention regime is described inconsistently, and metrics B and C used different
+    ones.** §3.1 ("bidirectional training, causal inference"; "bidirectional training attention
+    with causal inference-time attention") and the Limitations ("bidirectional training with
+    causal inference") are contradicted by §5's "no right context at training time": the
+    released protocol trains both cells with **bidirectional** attention
+    (`bidirectional_forward` in `scripts/mdlm_trainer.py`). At inference, the generative
+    sampler (metric C) does use the model's native **causal** attention, as stated — but the
+    NELBO / pseudo-likelihood evaluation (metric B, and the lm-eval PL mode) runs the
+    **bidirectional** forward (`bidir=True`, 4D non-causal mask; `mdlm_lm_eval_model.py`, and
+    the `[elbo]` log line). Metrics B and C were therefore computed under different
+    attention regimes, which the paper does not say. The re-evaluation keeps metric B
+    bidirectional (the v2 protocol); a causal-attention NELBO would be a different quantity
+    and has not been computed.
 
 ## The Finding
 

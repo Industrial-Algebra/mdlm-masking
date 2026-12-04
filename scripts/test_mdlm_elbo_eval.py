@@ -320,12 +320,12 @@ class ResumablePartialResults(unittest.TestCase):
         import os
         cfg = {"samples": 100, "estimator": "unbiased", "dtype": "float32", "time_grid": "x", "seed": 1337}
         path = self._tmp("partial-test.json")
-        m.write_partial(path, done=3, per_ex=[[1.0, 1], [2.0, 2], [3.0, 1]], cfg=cfg)
+        m.write_partial(path, done=3, per_ex=[[1.0, 1, 5], [2.0, 2, 9], [3.0, 1, 4]], cfg=cfg)
         state = m.load_partial(path, cfg)
         self.assertEqual(state["done"], 3)
-        self.assertEqual(state["per_example"], [[1.0, 1], [2.0, 2], [3.0, 1]])
+        self.assertEqual(state["per_example"], [[1.0, 1, 5], [2.0, 2, 9], [3.0, 1, 4]])
         start, per_ex = m.resume_plan(10, state)
-        self.assertEqual((start, per_ex), (3, [[1.0, 1], [2.0, 2], [3.0, 1]]))
+        self.assertEqual((start, per_ex), (3, [[1.0, 1, 5], [2.0, 2, 9], [3.0, 1, 4]]))
         # nothing done yet / no checkpoint
         self.assertEqual(m.resume_plan(10, None), (0, []))
         # a checkpoint longer than the dataset is an error, not silently truncated
@@ -337,9 +337,39 @@ class ResumablePartialResults(unittest.TestCase):
         import os
         cfg = {"samples": 100, "estimator": "unbiased", "dtype": "float32", "time_grid": "x", "seed": 1337}
         path = self._tmp("partial-test2.json")
-        m.write_partial(path, done=1, per_ex=[[1.0, 1]], cfg=cfg)
+        m.write_partial(path, done=1, per_ex=[[1.0, 1, 5]], cfg=cfg)
         with self.assertRaises(ValueError):
             m.load_partial(path, dict(cfg, dtype="bf16"))
+        os.remove(path)
+
+    def test_experiment_identity_includes_checkpoint_cap_and_dataset(self):
+        """R5-F3: a partial from model A must never be resumed for model B, nor for a
+        different cap or a different dataset, even at the same seed/samples/dtype."""
+        import os
+        ids = [([1, 2, 3], 1), ([4, 5], 1), ([6], 0)]  # (token ids, n_ctx) pairs as in main()
+        base = m.experiment_identity(checkpoint="ckpt-A", t_min=0.05, w_cap=20.0, encoded=ids,
+                                     samples=100, estimator="capped", dtype="bf16", time_grid="per-example",
+                                     seed=1337, schedule="linear")
+        self.assertEqual(base, m.experiment_identity("ckpt-A", 0.05, 20.0, ids, 100, "capped", "bf16", "per-example", 1337, "linear"))
+        for changed in (dict(checkpoint="ckpt-B"), dict(w_cap=40.0), dict(encoded=[([1, 2, 3, 9], 1), ([4, 5], 1), ([6], 0)]),
+                        dict(encoded=[([1, 2, 3], 1), ([4, 5], 1), ([6, 0], 0)])):  # same length, different content
+            self.assertNotEqual(base, m.experiment_identity(changed.get("checkpoint", "ckpt-A"),
+                                                             changed.get("t_min", 0.05), changed.get("w_cap", 20.0),
+                                                             changed.get("encoded", ids), 100, "capped", "bf16",
+                                                             "per-example", 1337, "linear"))
+
+    def test_malformed_partial_is_rejected(self):
+        """R5-F6: negative progress, more records than examples done, short records, K < 1."""
+        import os, json
+        cfg = {"samples": 100, "estimator": "unbiased", "dtype": "float32", "time_grid": "x", "seed": 1337}
+        path = self._tmp("partial-test3.json")
+        good = {"done": 3, "per_example": [[1.0, 1, 5], [2.0, 2, 9]], "config": cfg}  # one K=0 example omitted: fine
+        json.dump(good, open(path, "w")); self.assertEqual(m.resume_plan(10, m.load_partial(path, cfg))[0], 3)
+        for bad in (dict(good, done=-1), dict(good, done=1), dict(good, per_example=[[1.0, 1], [2.0, 2, 9]]),
+                    dict(good, per_example=[[1.0, 0, 5], [2.0, 2, 9]]), dict(good, per_example=[[1.0, 1, 5], [2.0, 2, -1]])):
+            json.dump(bad, open(path, "w"))
+            with self.assertRaises(ValueError, msg=str(bad)):
+                m.resume_plan(10, m.load_partial(path, cfg))
         os.remove(path)
 
 

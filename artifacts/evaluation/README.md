@@ -39,8 +39,9 @@ Three properties the capped scores do **not** have:
   21.6% at ten; fully-masked patterns < 0.1%), and it depends on how each model's
   cross-entropy is spread over co-masking patterns. It is therefore not a common factor
   across the two cells and no unconditional bound on the *differential* bias exists: the
-  v2 scores do not by themselves certify the ranking. The ranking is settled by the
-  unbiased re-evaluation (`elbo-*-fp32-unbiased.json`), not by a bound on these numbers.
+  v2 scores do not by themselves certify the ranking. The ranking is to be settled by the
+  unbiased re-evaluation (`elbo-*-fp32-unbiased.json`, **in progress; not yet in this
+  repository**) — until those files land, the ranking is uncertified.
 
 `scripts/mdlm_elbo_eval.py` now defaults to an unbiased importance-sampled estimator and
 records `estimator`, `estimator_unbiased_for_nelbo: true` and
@@ -66,7 +67,8 @@ attention kernels (SDPA vs eager) and batch shapes (B = 1 vs 3 vs 8), while fp32
   opposite directions — so the v2 absolute numbers are not the model's NELBO to within
   several percent, and no per-example v2 number can be trusted. The re-evaluation runs in
   fp32 (`--dtype float32`) with the unbiased estimator.
-- **Metric C** (generative, bf16, bidirectional sampling): the headline is robust — fp32 gives
+- **Metric C** (generative, bf16): its sampler runs the model's native **causal** forward
+  (the stable one — see erratum 10), which is why the headline is robust: fp32 gives
   gated 0.975 / uniform 0.125 gold-match and 0.000 / 0.825 collapse, against 0.950 / 0.125 and
   0.025 / 0.825 in bf16 — although 3/40 (gated) and 2/40 (uniform) individual outputs differ.
 - **Metric D** (`ablation-eval-ar-*.json`, causal AR scoring): the causal forward is the
