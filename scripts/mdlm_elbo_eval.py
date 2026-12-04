@@ -163,6 +163,75 @@ def example_time_grid(seed, ex_idx, samples, estimator):
     return sample_times(u, estimator)
 
 
+def time_grids(mode, seed, n_examples, samples, estimator):
+    """All per-example time grids under a named time-grid DESIGN.
+
+    per-example : example_time_grid() for each example (the default; the across-example SE
+                  is then the total Monte Carlo error).
+    shared-v2   : the ONE unstratified grid v2 drew with random.Random(f"{seed}-tgrid")
+                  for every example -- replays v2's experiment, common grid error included.
+    """
+    if mode == "per-example":
+        return [example_time_grid(seed, i, samples, estimator) for i in range(n_examples)]
+    if mode == "shared-v2":
+        rng = random.Random(f"{seed}-tgrid")
+        shared = sample_times([rng.random() for _ in range(samples)], estimator)
+        return [list(shared) for _ in range(n_examples)]
+    raise ValueError(f"unknown time-grid design: {mode!r}")
+
+
+def ratio_estimate_and_se(pairs):
+    """Token-weighted NELBO R = Σ NELBO_i / Σ K_i and its example-cluster SE.
+
+    R is a ratio estimator, so its SE is the delta-method / cluster SE of the ratio,
+        SE = sqrt(Σ (NELBO_i − R K_i)² / (n−1)) / (K̄ sqrt(n)),
+    NOT the SE of the unweighted mean of per-token values (a different estimand as soon as
+    the continuation lengths K_i differ; v2 reported that one against this estimate).
+    """
+    n = len(pairs)
+    pairs = [tuple(x[:2]) for x in pairs]  # accept (NELBO, K) or (NELBO, K, n_masked)
+    tot = sum(nb for nb, _ in pairs)
+    tok = sum(k for _, k in pairs)
+    r = tot / tok if tok else float("nan")
+    if n < 2 or tok == 0:
+        return r, float("nan")
+    kbar = tok / n
+    s2 = sum((nb - r * k) ** 2 for nb, k in pairs) / (n - 1)
+    return r, math.sqrt(s2) / (kbar * math.sqrt(n))
+
+
+def partial_path(output, sched):
+    return f"{output}.partial.{sched}.json"
+
+
+def write_partial(path, done, per_ex, cfg):
+    """Checkpoint: everything needed to resume this schedule without redoing an example."""
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump({"done": done, "per_example": per_ex, "config": cfg}, f)
+    os.replace(tmp, path)
+
+
+def load_partial(path, cfg):
+    if not os.path.exists(path):
+        return None
+    with open(path) as f:
+        st = json.load(f)
+    if st.get("config") != cfg:
+        raise ValueError(f"{path} was written for a different experiment: {st.get('config')} != {cfg}")
+    return st
+
+
+def resume_plan(n_examples, state):
+    """(start index, per-example results already done) for a resumed schedule."""
+    if not state:
+        return 0, []
+    done = int(state["done"])
+    if done > n_examples:
+        raise ValueError(f"checkpoint has {done} examples but the dataset has {n_examples}")
+    return done, [list(x) for x in state["per_example"]]
+
+
 def sample_weight(alpha_f, ap_f, oma_f, t, estimator, w_cap):
     """Per-sample multiplier applied to the masked-CE sum.
 
@@ -193,7 +262,8 @@ def estimator_metadata(estimator):
             if unbiased else
             "v2 estimator: weight truncated at 1/t_min. Biased LOW (at most ~2.5% of the "
             "NELBO, model-dependent); NOT an upper bound; NOT schedule-invariant. "
-            "Kept only to reproduce the v2 numbers."
+            "Kept only to replay the v2 experiment (with --time-grid shared-v2); its bias is exactly "
+            "2.5% only for single-token continuations and grows with continuation length."
         ),
     }
 
@@ -310,8 +380,14 @@ def main():
                     help="capped estimator only: weight cap = 1/t_min (v2 used 0.05)")
     ap.add_argument("--estimator", choices=["unbiased", "capped"], default="unbiased",
                     help="unbiased: importance-sampled, E[estimate] = NELBO (default). "
-                         "capped: the v2 estimator -- reproduces the published numbers "
-                         "but is biased LOW (model-dependent) and is NOT an upper bound")
+                         "capped: the v2 estimator -- replays the v2 EXPERIMENT (with --time-grid "
+                         "shared-v2 --dtype bf16) but is biased LOW by a model-dependent amount "
+                         "(exactly 2.5% only for single-token continuations) and is NOT an upper bound")
+    ap.add_argument("--time-grid", choices=["per-example", "shared-v2"], default="per-example",
+                    help="per-example: stratified grid per example (default; the across-example SE "
+                         "is then the total Monte Carlo error). shared-v2: the ONE shared grid v2 "
+                         "drew with random.Random(f'{seed}-tgrid') -- replays v2's experiment, "
+                         "including its common grid error.")
     ap.add_argument("--seed", type=int, default=1337)
     ap.add_argument("--device", default="cuda")
     ap.add_argument("--dtype", choices=["bf16", "float32"], default="bf16",
@@ -321,6 +397,10 @@ def main():
                          "float32 is kernel/batch-invariant and is the reference for new numbers.")
     ap.add_argument("--batch-schedule", action="store_true", help="also run quad schedule (invariance check)")
     ap.add_argument("--output", required=True)
+    ap.add_argument("--save-every", type=int, default=500,
+                    help="checkpoint per-example results every N examples to <output>.partial.<schedule>.json")
+    ap.add_argument("--resume", action="store_true",
+                    help="skip the examples already in a matching checkpoint (same seed/samples/estimator/dtype/grid)")
     args = ap.parse_args()
 
     w_cap = 1.0 / args.t_min
@@ -353,11 +433,12 @@ def main():
     # Per-example STRATIFIED time grids (never a grid shared across examples: its error
     # would be common to every example and invisible to the across-example SE).
     # Paired design: both schedules consume the SAME per-example draws; only u -> t differs.
-    grids = [example_time_grid(args.seed, i, args.samples, args.estimator) for i in range(len(encoded))]
+    grids = time_grids(args.time_grid, args.seed, len(encoded), args.samples, args.estimator)
 
     results = {"checkpoint": args.checkpoint, "label": args.label, "samples": args.samples,
                "t_min": args.t_min, "w_cap": w_cap, "seed": args.seed, "n_examples": len(encoded),
-               "dtype": args.dtype, "time_grid": "per-example, stratified (systematic jittered)",
+               "dtype": args.dtype, "time_grid": {"per-example": "per-example, stratified (systematic jittered)",
+                                                       "shared-v2": "shared across examples, v2 replay (unstratified)"}[args.time_grid],
                **meta,
                "schedules": {}}
 
@@ -368,7 +449,17 @@ def main():
         tot_tokens = 0
         tot_masked = 0
         per_tok = []
-        for ex_idx, (whole, n_ctx) in enumerate(encoded):
+        per_ex = []  # (NELBO_i, K_i): the reported estimate is the token-weighted ratio
+        cfg = {"schedule": sched, "samples": args.samples, "estimator": args.estimator, "dtype": args.dtype,
+               "time_grid": args.time_grid, "seed": args.seed, "n_examples": len(encoded)}
+        ppath = partial_path(args.output, sched)
+        if args.resume and os.path.exists(ppath):
+            start, per_ex = resume_plan(len(encoded), load_partial(ppath, cfg))
+            print(f"  [{sched}] resuming after {start} examples from {ppath}", flush=True)
+        else:
+            start = 0
+        todo = list(enumerate(encoded))[start:]
+        for ex_idx, (whole, n_ctx) in todo:
             samples = grids[ex_idx]
             mp_vec = torch.tensor([mask_prob(alpha_f, ap_f, oma_f, t) for t in samples])      # [S]
             w_vec = torch.tensor([sample_weight(alpha_f, ap_f, oma_f, t, args.estimator, w_cap) for t in samples])
@@ -378,17 +469,32 @@ def main():
             tot_masked += n_masked
             if K > 0:
                 per_tok.append(nelbo_cont / K)
+                per_ex.append((nelbo_cont, K, n_masked))
+            if args.device.startswith("cuda") and (ex_idx + 1) % 100 == 0:
+                torch.cuda.empty_cache()  # variable-length fp32 batches fragment the caching allocator
             if (ex_idx + 1) % 500 == 0:
                 print(f"  [{sched}] {ex_idx+1}/{len(encoded)} ({time.time()-t0:.0f}s)", flush=True)
-        n = max(1, len(per_tok))
-        mean_per_tok = tot_nelbo / max(1, tot_tokens)
+            if args.save_every > 0 and (ex_idx + 1) % args.save_every == 0:
+                write_partial(ppath, ex_idx + 1, [list(x) for x in per_ex], cfg)
+        if start > 0:
+            # per-example records are (NELBO, K, n_masked) in dataset order; recompute the sums
+            per_ex = [tuple(x) for x in per_ex]
+            per_tok = [nb / k for nb, k, _ in per_ex]
+            tot_nelbo = sum(nb for nb, _, _ in per_ex)
+            tot_tokens = sum(k for _, k, _ in per_ex)
+            tot_masked = sum(nm for _, _, nm in per_ex)
+        n = max(1, len(per_ex))
+        mean_per_tok, se = ratio_estimate_and_se(per_ex)
         if n > 1:
             m = sum(per_tok) / n
-            se = math.sqrt(sum((x - m) ** 2 for x in per_tok) / (n - 1) / n)
+            se_unweighted = math.sqrt(sum((x - m) ** 2 for x in per_tok) / (n - 1) / n)
         else:
-            se = float("nan")
+            m, se_unweighted = mean_per_tok, float("nan")
         sched_res = {
             "mean_nelbo_per_token": mean_per_tok, "se": se,
+            "se_method": "example-cluster delta-method SE of the token-weighted ratio sum(NELBO_i)/sum(K_i)",
+            "unweighted_mean_nelbo_per_token": m, "se_unweighted_mean": se_unweighted,
+            "per_example": [list(x) for x in per_ex],
             "bpc": mean_per_tok / LN2, "ppl": math.exp(min(mean_per_tok, 20.0)),
             "mean_nelbo_per_example": tot_nelbo / n,
             "total_tokens": tot_tokens, "total_masked": tot_masked,

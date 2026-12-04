@@ -6,8 +6,8 @@ nothing in them has been edited. Read them with the notes below.
 
 | file | metric | produced by |
 |---|---|---|
-| `generative-eval.json` | C — generative gold-match on the 40-prompt set (the **v2 record**) | `scripts/score_generative.py` on generations made with `--max-new-tokens 8 --num-steps 16` (bf16; the command is now `scripts/run_generative_eval.sh`) |
-| `generative-eval-bf16.json` + `generations-{gated,uniform}-bf16.json` | C — exact reproduction of the v2 record, with its inputs | `scripts/run_generative_eval.sh` (`DTYPE=bf16`) |
+| `generative-eval.json` | C — generative gold-match on the 40-prompt set (the **v2 record**) | `scripts/score_generative.py`; the sampler invocation was **not recorded** (erratum 7) |
+| `generative-eval-bf16.json` + `generations-{gated,uniform}-bf16.json` | C — reproduces the v2 record's headline and per-category scores, with its inputs; *not* token-identical (mean length 3.2 vs 3.475 gated, 1.325 vs 1.375 uniform) and without the v2 oracle fields | `scripts/run_generative_eval.sh` (`DTYPE=bf16`) |
 | `generative-eval-float32.json` + `generations-{gated,uniform}-float32.json` | C — the **precision reference**: gated 0.975, uniform 0.125 | `scripts/run_generative_eval.sh` (`DTYPE=float32`) |
 | `generative-grid.json` | C — settings grid: score vs `--max-new-tokens` {3,4,8,16,64} × `--num-steps` {8,16,32} | `scripts/generative_grid.py` |
 | `precision-probe/precision-probe.json` | the evidence for erratum 6: one fixed input under {bf16,fp32} × {sdpa,eager} × batch {1,3,8}, bidirectional and causal; 60-example fp32-vs-bf16 NELBO | `scripts/precision_probe.py` |
@@ -34,10 +34,13 @@ Three properties the capped scores do **not** have:
 - **Not schedule-invariant.** Under the cap the linear and quadratic schedules target
   different quantities (0.975 vs 0.952 of the CE for one token), so the invariance figure
   in `elbo-gated.json` compared two differently-biased scores.
-- **Bounded.** The bias is at most ~2.5% of the NELBO per cell, so the published 0.61-nat
-  gap exceeds the worst-case differential bias (≈ 0.18 nats): the ranking is robust, by a
-  bound rather than by a common factor. The gap and its z-score will shift in a corrected
-  evaluation.
+- **Model-dependent.** The cap's loss falls on sparsely-masked patterns and grows with the
+  continuation length (single-mask patterns: 2.5% at one token, 4.9% at two, 7.3% at three,
+  21.6% at ten; fully-masked patterns < 0.1%), and it depends on how each model's
+  cross-entropy is spread over co-masking patterns. It is therefore not a common factor
+  across the two cells and no unconditional bound on the *differential* bias exists: the
+  v2 scores do not by themselves certify the ranking. The ranking is settled by the
+  unbiased re-evaluation (`elbo-*-fp32-unbiased.json`), not by a bound on these numbers.
 
 `scripts/mdlm_elbo_eval.py` now defaults to an unbiased importance-sampled estimator and
 records `estimator`, `estimator_unbiased_for_nelbo: true` and
@@ -54,18 +57,21 @@ Found 2026-12-03 while validating the NELBO estimator against brute force; evide
 checkpoints' **bidirectional** forward is numerically unstable: for one fixed masked input
 the token cross-entropy ranges over 4.33–6.90 (gated) and 1.78–10.04 (uniform) across
 attention kernels (SDPA vs eager) and batch shapes (B = 1 vs 3 vs 8), while fp32 gives
-6.306 and 13.94 for every configuration. The **causal** forward varies by at most ~4% in bf16.
+6.3058–6.3068 and 13.9374–13.9393 (spread ≤ 0.02%). The **causal** forward deviates by
++1.3…+4.9% (gated) and −2.6…+3.8% (uniform) in bf16 (fp32 spread 0.001%).
 
-- **Metric B** (`elbo-*.json`, bf16, bidirectional): affected. Per-example NELBO errors of
-  −52%…+164% (gated) and −35%…+58% (uniform) mostly cancel in aggregate — over 60 LAMBADA
-  examples fp32 shifts the capped NELBO by −5.2% (gated) and +0.8% (uniform), opposite
-  directions — so the v2 absolute numbers are not the model's NELBO to within several
-  percent, and no per-example v2 number can be trusted. The re-evaluation runs in fp32
-  (`--dtype float32`) with the unbiased estimator.
+- **Metric B** (`elbo-*.json`, bf16, bidirectional): affected. Per-example NELBO errors
+  (10th/90th percentiles −52%/+164% gated, −35%/+58% uniform) mostly cancel in aggregate —
+  over 60 LAMBADA examples fp32 shifts the capped NELBO by −5.2% (gated) and +0.8% (uniform),
+  opposite directions — so the v2 absolute numbers are not the model's NELBO to within
+  several percent, and no per-example v2 number can be trusted. The re-evaluation runs in
+  fp32 (`--dtype float32`) with the unbiased estimator.
 - **Metric C** (generative, bf16, bidirectional sampling): the headline is robust — fp32 gives
   gated 0.975 / uniform 0.125 gold-match and 0.000 / 0.825 collapse, against 0.950 / 0.125 and
   0.025 / 0.825 in bf16 — although 3/40 (gated) and 2/40 (uniform) individual outputs differ.
-- **Metric D** (`ablation-eval-ar-*.json`, causal AR scoring): stable; unaffected.
+- **Metric D** (`ablation-eval-ar-*.json`, causal AR scoring): the causal forward is the
+  stable one (≤ 5% bf16 deviation on the probe's input), but metric D has **not** been
+  re-scored in fp32; its v2 numbers stand as bf16 measurements.
 
 Both the sampler and the NELBO evaluator take `--dtype {bf16,float32}` (bf16 = the v2 regime).
 

@@ -306,5 +306,83 @@ class TimeGridPerExample(unittest.TestCase):
         self.assertLess(max(b - a for a, b in zip(s, s[1:])), 3.0 / self.S)
 
 
+class ResumablePartialResults(unittest.TestCase):
+    """A 5-hour fp32 run must survive being killed: per-example results are checkpointed
+    every --save-every examples and a rerun with --resume skips exactly the examples
+    already done, refusing to resume from a checkpoint of a different experiment."""
+
+    def _tmp(self, name):
+        import tempfile, os
+        d = os.environ.get("TMPDIR", "/tmp")
+        return os.path.join(d, name)
+
+    def test_roundtrip_and_resume_plan(self):
+        import os
+        cfg = {"samples": 100, "estimator": "unbiased", "dtype": "float32", "time_grid": "x", "seed": 1337}
+        path = self._tmp("partial-test.json")
+        m.write_partial(path, done=3, per_ex=[[1.0, 1], [2.0, 2], [3.0, 1]], cfg=cfg)
+        state = m.load_partial(path, cfg)
+        self.assertEqual(state["done"], 3)
+        self.assertEqual(state["per_example"], [[1.0, 1], [2.0, 2], [3.0, 1]])
+        start, per_ex = m.resume_plan(10, state)
+        self.assertEqual((start, per_ex), (3, [[1.0, 1], [2.0, 2], [3.0, 1]]))
+        # nothing done yet / no checkpoint
+        self.assertEqual(m.resume_plan(10, None), (0, []))
+        # a checkpoint longer than the dataset is an error, not silently truncated
+        with self.assertRaises(ValueError):
+            m.resume_plan(2, state)
+        os.remove(path)
+
+    def test_refuses_to_resume_a_different_experiment(self):
+        import os
+        cfg = {"samples": 100, "estimator": "unbiased", "dtype": "float32", "time_grid": "x", "seed": 1337}
+        path = self._tmp("partial-test2.json")
+        m.write_partial(path, done=1, per_ex=[[1.0, 1]], cfg=cfg)
+        with self.assertRaises(ValueError):
+            m.load_partial(path, dict(cfg, dtype="bf16"))
+        os.remove(path)
+
+
+class RatioStandardError(unittest.TestCase):
+    """R4-F2: the reported NELBO is the token-weighted ratio Σ nb_i / Σ K_i; its standard
+    error must be the example-cluster (delta-method) SE of THAT ratio, not the SE of the
+    unweighted mean of per-token values (a different estimand when K varies)."""
+
+    def test_reviewer_example(self):
+        # (NELBO, tokens) = (0,1),(6,3),(0,1),(6,3): ratio 1.5, ratio SE 0.4330 (not 0.5774)
+        pairs = [(0.0, 1), (6.0, 3), (0.0, 1), (6.0, 3)]
+        r, se = m.ratio_estimate_and_se(pairs)
+        self.assertAlmostEqual(r, 1.5, places=9)
+        self.assertAlmostEqual(se, 0.4330127019, places=8)
+        # the unweighted-mean SE the v2 code reported for these data is a different number
+        per_tok = [nb / k for nb, k in pairs]
+        mu = sum(per_tok) / 4
+        self.assertAlmostEqual(math.sqrt(sum((x - mu) ** 2 for x in per_tok) / 3 / 4), 0.5773502692, places=8)
+
+    def test_equal_lengths_reduce_to_the_plain_mean_se(self):
+        pairs = [(2.0, 2), (4.0, 2), (6.0, 2), (8.0, 2)]
+        r, se = m.ratio_estimate_and_se(pairs)
+        self.assertAlmostEqual(r, 2.5, places=12)
+        self.assertAlmostEqual(se, math.sqrt(sum((x - 2.5) ** 2 for x in (1, 2, 3, 4)) / 3 / 4), places=12)
+
+
+class SharedGridReplay(unittest.TestCase):
+    """R4-F4: `--time-grid shared-v2` must replay v2's exact shared grid, so that the capped
+    estimator + v2 grid reproduces the v2 *experiment* (its realization still depends on
+    bf16 kernel behaviour); the default per-example grid is a different experiment."""
+
+    def test_shared_v2_grid_is_v2s(self):
+        rng = random.Random("1337-tgrid")
+        v2 = m.sample_times([rng.random() for _ in range(100)], "capped")
+        grids = m.time_grids("shared-v2", 1337, 5, 100, "capped")
+        self.assertEqual(grids, [v2] * 5)
+        per_ex = m.time_grids("per-example", 1337, 5, 100, "capped")
+        self.assertEqual(len(set(map(tuple, per_ex))), 5)
+
+    def test_unknown_grid_rejected(self):
+        with self.assertRaises(ValueError):
+            m.time_grids("stratified-global", 1337, 1, 10, "capped")
+
+
 if __name__ == "__main__":
     unittest.main()

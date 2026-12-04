@@ -144,8 +144,13 @@ ablation checkpoints (see *Checkpoints and run records* below):
    integration error — a common factor of several percent (for seed 1337 the shared linear
    grid puts a constant-CE estimate at 0.940 with the unbiased estimator, 0.967 with the
    capped one). The evaluator now draws a stratified grid *per example*, so the
-   across-example standard error is the total Monte Carlo error. Pass
-   `--estimator capped --t-min 0.05 --samples 100` to reproduce the committed numbers.
+   across-example standard error is the total Monte Carlo error, and it is the SE of the
+   reported token-weighted ratio (v2's was the SE of a different mean, erratum 8). To
+   replay the v2 *experiment* — its estimator *and* its shared grid — pass
+   `--estimator capped --t-min 0.05 --samples 100 --time-grid shared-v2 --dtype bf16`.
+   That reproduces the capped objective (0.975 × CE for a single token), not necessarily
+   the committed realization: those numbers were computed in bf16, whose bidirectional
+   forward is not kernel-invariant (erratum 6).
    `scripts/test_mdlm_elbo_eval.py` pins all of these properties. **Precision note:** the v2
    numbers were also computed in bf16, in which these checkpoints' bidirectional forward is
    numerically unstable (erratum 6). The re-evaluation therefore runs with
@@ -219,11 +224,13 @@ next revision. The code and records in this repository are the corrected stateme
    *bidirectional* forward is numerically unstable — for one fixed masked input
    (`scripts/precision_probe.py`; results in `artifacts/evaluation/precision-probe/`) the
    token cross-entropy ranges over 4.33–6.90 (gated) and 1.78–10.04 (uniform) across
-   attention kernels and batch shapes, where fp32 gives 6.306 and 13.94 invariantly.
-   Per-example NELBO errors of −52%…+164% mostly cancel in aggregate: over 60 LAMBADA
-   examples fp32 shifts the capped NELBO by −5.2% (gated) and +0.8% (uniform) — opposite
-   directions. The causal forward varies by at most ~4% in bf16 (metric D's AR scores),
-   and metric C's headline is robust (fp32: gated 0.975, uniform 0.125).
+   attention kernels and batch shapes, where fp32 gives 6.306 and 13.94 (spread ≤ 0.02%).
+   Per-example NELBO errors (10th/90th percentiles −52%/+164% gated, −35%/+58% uniform)
+   mostly cancel in aggregate: over 60 LAMBADA examples fp32 shifts the capped NELBO by
+   −5.2% (gated) and +0.8% (uniform) — opposite directions. The causal forward deviates by
+   +1.3…+4.9% (gated) and −2.6…+3.8% (uniform) in bf16 on the same input; metric D (causal AR
+   scoring) has *not* been re-scored in fp32. Metric C's headline is robust (fp32: gated
+   0.975, uniform 0.125).
 7. **Metric C's generation budget (`--max-new-tokens 8`) is part of the protocol** but is
    stated nowhere in the paper. The v2 command was never recorded and its generation files
    were not kept, so the v2 record was unreproducible from the repository. With
@@ -239,8 +246,12 @@ next revision. The code and records in this repository are the corrected stateme
    times once and shared them across all examples, so the per-example bootstrap SEs omit
    the time grid's integration error, which is common to every example. With the v2
    estimator and seed the shared grid shifts a constant-CE estimate by −0.9% (linear) and
-   +2.0% (quadratic); across seeds its SD is 1.5% and 5.7%. Read the paper's SEs as
-   across-example dispersion, not total error.
+   +2.0% (quadratic); across seeds its SD is 1.5% and 5.7%. The SEs are, in addition, those
+   of the *unweighted* mean of per-example values, while the reported NELBO is the
+   token-weighted ratio Σ NELBOᵢ / Σ Kᵢ — a different estimand once continuation lengths
+   differ (mean 1.26 tokens here). Read the paper's SEs as across-example dispersion of a
+   related quantity, not as the total error of the reported number. The evaluator now
+   reports the example-cluster SE of the ratio (`se_method` in the JSON).
 9. **Capital prompts: 12, not 8.** Table 1's caption ("8/8 capital-city prompts") and §5.1
    ("all eight capital prompts") contradict the per-category line in the same section
    (capitals n = 12). The gold set has 12 capital prompts; uniform emits a bare period on

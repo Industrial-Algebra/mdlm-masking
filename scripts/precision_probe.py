@@ -54,13 +54,20 @@ def fixed_input(model):
 
 
 def token_ce(model, ids, masked, pos, B, bidirectional):
+    """Cross-entropy of the true token at `pos`.
+
+    bidirectional: the logits AT pos attend to the whole sequence (mask included) and
+    predict the masked token. causal: the production AR shift -- the logits at pos-1 predict
+    the token at pos from the prefix; the mask at pos is invisible to them.
+    """
     model.bidirectional = bidirectional
     inp = masked.unsqueeze(0).repeat(B, 1).to(model.model.device)
     attn2d = torch.ones_like(inp)
     with torch.no_grad():
         logits = model._forward(inp, attn2d)  # [B, T, V]
+    lp = pos if bidirectional else pos - 1
     target = ids[pos].to(logits.device).expand(B)
-    per_row = F.cross_entropy(logits[:, pos].float(), target, reduction="none")
+    per_row = F.cross_entropy(logits[:, lp].float(), target, reduction="none")
     return per_row.cpu().tolist()
 
 

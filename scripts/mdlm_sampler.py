@@ -441,10 +441,11 @@ def load_checkpoint(checkpoint_path: str, device: torch.device, dtype: torch.dty
 
     dtype=None keeps the checkpoint's stored dtype (bf16 for the paper's runs).
     NOTE (2026-12-03): in bf16 this model's BIDIRECTIONAL forward is numerically
-    unstable -- the same masked input gives token CEs differing by tens of percent
-    across attention kernels and batch shapes -- while fp32 is kernel- and batch-
-    invariant. Pass --dtype float32 for evaluations that are about the model rather
-    than about a bf16 kernel path. The causal path is stable in bf16.
+    unstable -- the same masked input gives token CEs from -87% to +9% of the fp32 value
+    depending on attention kernel and batch shape (scripts/precision_probe.py) -- while
+    fp32 is kernel- and batch-invariant (spread <= 0.02%). Pass --dtype float32 for
+    evaluations that are about the model rather than about a bf16 kernel path. The causal
+    forward deviates by <= 5% in bf16 on the probe's input.
     """
     tokenizer = AutoTokenizer.from_pretrained(checkpoint_path, trust_remote_code=True)
     kwargs = {"torch_dtype": dtype} if dtype is not None else {}
