@@ -78,7 +78,7 @@ def corpus(model, enc, grid):
     tot = tok = 0.0
     per_ex = []
     for i, (w, nc) in enumerate(enc):
-        nb, K, _ = m.elbo_for_example(model, w, nc, mp, wv, 1337, i)
+        nb, K, _, _ = m.elbo_for_example(model, w, nc, mp, wv, 1337, i)
         tot += nb
         tok += K
         per_ex.append(nb / K)
