@@ -298,8 +298,10 @@ def ratio_mc_se(pairs, samples, time_grid="per-example"):
     tot_k = sum(r[1] for r in pairs)
     if time_grid == "shared-v2" or not tot_k or not samples:
         return float("nan"), float("nan")
-    sd_sd2 = sum((r[3] if len(r) >= 4 else 0.0) ** 2 for r in pairs)
-    if any(len(r) < 5 for r in pairs):  # older checkpoints carry no successive-differences SD
+    if any(len(r) < 4 for r in pairs):   # legacy records carry no spread at all: unavailable, not zero
+        return float("nan"), float("nan")
+    sd_sd2 = sum(r[3] ** 2 for r in pairs)
+    if any(len(r) < 5 for r in pairs):  # round-6 checkpoints carry no successive-differences SD
         return float("nan"), math.sqrt(sd_sd2 / samples) / tot_k
     sd_sys = sum(r[4] ** 2 for r in pairs)
     return math.sqrt(sd_sys / samples) / tot_k, math.sqrt(sd_sd2 / samples) / tot_k
@@ -326,13 +328,31 @@ def cap_loss_table(w_cap, n=200000):
     return out
 
 
+def checkpoint_fingerprint(checkpoint):
+    """sha256 over the checkpoint's defining files BY CONTENT (config, generation config,
+    tokenizer config, every model weight shard) -- so that replacing the weights at the same
+    path changes the identity. A 3 GB shard takes a few seconds; a 5-hour run does not notice."""
+    h = hashlib.sha256()
+    files = sorted(f for f in os.listdir(checkpoint)
+                   if f in ("config.json", "generation_config.json", "tokenizer_config.json") or f.endswith(".safetensors"))
+    if not any(f.endswith(".safetensors") for f in files):
+        raise FileNotFoundError(f"no model weight shards in {checkpoint}")
+    for f in files:
+        h.update(f.encode())
+        with open(os.path.join(checkpoint, f), "rb") as fh:
+            for b in iter(lambda: fh.read(16 * 1024 * 1024), b""):
+                h.update(b)
+    return h.hexdigest()
+
+
 def experiment_identity(checkpoint, t_min, w_cap, encoded, samples, estimator, dtype, time_grid, seed, schedule):
     """Everything a resumable checkpoint must agree on. The dataset is fingerprinted by the
     sha256 of the encoded (token ids, context length) pairs -- not by path or example count:
     a same-length dataset with different content, or the same ids with a different
     context/continuation boundary, must not be resumed."""
     h = hashlib.sha256(json.dumps([[list(map(int, w)), int(n)] for w, n in encoded]).encode()).hexdigest()
-    return {"checkpoint": checkpoint, "t_min": t_min, "w_cap": w_cap, "dataset_sha256": h,
+    return {"checkpoint": checkpoint, "checkpoint_sha256": checkpoint_fingerprint(checkpoint),
+            "t_min": t_min, "w_cap": w_cap, "dataset_sha256": h,
             "n_examples": len(encoded), "samples": samples, "estimator": estimator, "dtype": dtype,
             "time_grid": time_grid, "seed": seed, "schedule": schedule}
 

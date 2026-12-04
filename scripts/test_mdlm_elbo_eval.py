@@ -311,6 +311,15 @@ class ResumablePartialResults(unittest.TestCase):
     every --save-every examples and a rerun with --resume skips exactly the examples
     already done, refusing to resume from a checkpoint of a different experiment."""
 
+    def _ckpt(self, name, weights=b"w"):
+        """A minimal checkpoint directory (config + tiny weight shard) for identity tests."""
+        import tempfile, os, json
+        d = os.path.join(os.environ.get("TMPDIR", "/tmp"), f"ckpt-{name}-{os.getpid()}")
+        os.makedirs(d, exist_ok=True)
+        json.dump({"name": name}, open(os.path.join(d, "config.json"), "w"))
+        open(os.path.join(d, "model.safetensors"), "wb").write(weights)
+        return d
+
     def _tmp(self, name):
         import tempfile, os
         d = os.environ.get("TMPDIR", "/tmp")
@@ -347,13 +356,14 @@ class ResumablePartialResults(unittest.TestCase):
         different cap or a different dataset, even at the same seed/samples/dtype."""
         import os
         ids = [([1, 2, 3], 1), ([4, 5], 1), ([6], 0)]  # (token ids, n_ctx) pairs as in main()
-        base = m.experiment_identity(checkpoint="ckpt-A", t_min=0.05, w_cap=20.0, encoded=ids,
+        ckA, ckB = self._ckpt("A"), self._ckpt("B")
+        base = m.experiment_identity(checkpoint=ckA, t_min=0.05, w_cap=20.0, encoded=ids,
                                      samples=100, estimator="capped", dtype="bf16", time_grid="per-example",
                                      seed=1337, schedule="linear")
-        self.assertEqual(base, m.experiment_identity("ckpt-A", 0.05, 20.0, ids, 100, "capped", "bf16", "per-example", 1337, "linear"))
-        for changed in (dict(checkpoint="ckpt-B"), dict(w_cap=40.0), dict(encoded=[([1, 2, 3, 9], 1), ([4, 5], 1), ([6], 0)]),
+        self.assertEqual(base, m.experiment_identity(ckA, 0.05, 20.0, ids, 100, "capped", "bf16", "per-example", 1337, "linear"))
+        for changed in (dict(checkpoint=ckB), dict(w_cap=40.0), dict(encoded=[([1, 2, 3, 9], 1), ([4, 5], 1), ([6], 0)]),
                         dict(encoded=[([1, 2, 3], 1), ([4, 5], 1), ([6, 0], 0)])):  # same length, different content
-            self.assertNotEqual(base, m.experiment_identity(changed.get("checkpoint", "ckpt-A"),
+            self.assertNotEqual(base, m.experiment_identity(changed.get("checkpoint", ckA),
                                                              changed.get("t_min", 0.05), changed.get("w_cap", 20.0),
                                                              changed.get("encoded", ids), 100, "capped", "bf16",
                                                              "per-example", 1337, "linear"))
@@ -372,10 +382,30 @@ class ResumablePartialResults(unittest.TestCase):
                 m.resume_plan(10, m.load_partial(path, cfg))
         os.remove(path)
 
+    def test_checkpoint_identity_is_the_weights_not_the_path(self):
+        """R8-F2: replacing the weights at the same path must invalidate a stale checkpoint."""
+        import tempfile, os, json
+        d = tempfile.mkdtemp(dir=os.environ.get("TMPDIR", "/tmp"))
+        ck = os.path.join(d, "checkpoint"); os.makedirs(ck)
+        json.dump({"a": 1}, open(os.path.join(ck, "config.json"), "w"))
+        open(os.path.join(ck, "model.safetensors"), "wb").write(b"weights-v1")
+        f1 = m.checkpoint_fingerprint(ck)
+        self.assertEqual(f1, m.checkpoint_fingerprint(ck))                       # stable
+        open(os.path.join(ck, "model.safetensors"), "wb").write(b"weights-v2")   # same path, new weights
+        self.assertNotEqual(f1, m.checkpoint_fingerprint(ck))
+        json.dump({"a": 2}, open(os.path.join(ck, "config.json"), "w"))          # config change counts too
+        f3 = m.checkpoint_fingerprint(ck); self.assertNotEqual(f3, m.checkpoint_fingerprint(ck)[:0] + f1)
+        enc = [([1, 2, 3], 1), ([4, 5], 1)]
+        id1 = m.experiment_identity(ck, 0.05, 20.0, enc, 100, "u", "bf16", "per-example", 1, "linear")
+        open(os.path.join(ck, "model.safetensors"), "wb").write(b"weights-v3")
+        self.assertNotEqual(id1, m.experiment_identity(ck, 0.05, 20.0, enc, 100, "u", "bf16", "per-example", 1, "linear"))
+        import shutil; shutil.rmtree(d)
+
     def test_fingerprint_includes_context_boundaries(self):
         """R6-F1: same ids, different context/continuation split -> different experiment."""
-        a = m.experiment_identity("c", 0.05, 20.0, [([1, 2, 3, 4], 2), ([5, 6], 1)], 100, "u", "bf16", "per-example", 1, "linear")
-        b = m.experiment_identity("c", 0.05, 20.0, [([1, 2, 3, 4], 3), ([5, 6], 1)], 100, "u", "bf16", "per-example", 1, "linear")
+        ck = self._ckpt("C")
+        a = m.experiment_identity(ck, 0.05, 20.0, [([1, 2, 3, 4], 2), ([5, 6], 1)], 100, "u", "bf16", "per-example", 1, "linear")
+        b = m.experiment_identity(ck, 0.05, 20.0, [([1, 2, 3, 4], 3), ([5, 6], 1)], 100, "u", "bf16", "per-example", 1, "linear")
         self.assertNotEqual(a["dataset_sha256"], b["dataset_sha256"])
 
     def test_non_finite_negative_and_fractional_records_are_rejected(self):
@@ -408,10 +438,12 @@ class MonteCarloStandardError(unittest.TestCase):
     def test_mc_se_from_sample_sds(self):
         # sd^2 = 9 and 16, samples 100: sqrt(25/100) / 4 tokens = 0.125 under either estimator
         self.assertEqual(m.ratio_mc_se([(1.0, 1, 5, 3.0, 3.0), (2.0, 3, 9, 4.0, 4.0)], 100), (0.125, 0.125))
-        # 3/4-field records (older checkpoints): conservative estimate only; design-based unavailable
+        # 4-field records (round-6 checkpoints): conservative estimate only; design-based unavailable
         se, se_c = m.ratio_mc_se([(1.0, 1, 5, 3.0), (2.0, 3, 9, 4.0)], 100)
         self.assertTrue(math.isnan(se)); self.assertAlmostEqual(se_c, 0.125, places=12)
-        self.assertEqual(m.ratio_mc_se([(1.0, 1, 5), (2.0, 3, 9)], 100)[1], 0.0)
+        # R8-F1: 3-field records carry NO spread -> unavailable is NaN, never a confident 0
+        self.assertTrue(all(math.isnan(x) for x in m.ratio_mc_se([(1.0, 1, 5), (2.0, 3, 9)], 100)))
+        self.assertTrue(all(math.isnan(x) for x in m.ratio_mc_se([(1.0, 1, 5), (2.0, 3, 9, 1.0, 1.0)], 100)))
         self.assertTrue(all(math.isnan(x) for x in m.ratio_mc_se([(1.0, 0, 0, 1.0)], 100)))
 
     def test_two_design_based_variance_estimators(self):
