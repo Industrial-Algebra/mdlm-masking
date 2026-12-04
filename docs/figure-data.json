@@ -25,7 +25,9 @@
     "speedups": {
       "best_vs_ar": 5.1,
       "token_vs_ar": 7.2,
-      "block32_vs_ar": 4.3
+      "block32_vs_ar": 4.3,
+      "_note": "token_vs_ar and block32_vs_ar are relative to an AR latency of 1464 ms (a different AR measurement, 1464/203 = 7.2 and 1464/339 = 4.3); relative to the 599 ms AR point in this object they are 2.95x and 1.77x. best_vs_ar = 599/117. Neither ratio is quoted in the paper.",
+      "ar_baseline_ms_for_token_and_block32": 1464
     }
   },
   "figure_4_cross_model": {
