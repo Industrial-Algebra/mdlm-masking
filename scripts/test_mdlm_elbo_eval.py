@@ -372,6 +372,45 @@ class ResumablePartialResults(unittest.TestCase):
                 m.resume_plan(10, m.load_partial(path, cfg))
         os.remove(path)
 
+    def test_fingerprint_includes_context_boundaries(self):
+        """R6-F1: same ids, different context/continuation split -> different experiment."""
+        a = m.experiment_identity("c", 0.05, 20.0, [([1, 2, 3, 4], 2), ([5, 6], 1)], 100, "u", "bf16", "per-example", 1, "linear")
+        b = m.experiment_identity("c", 0.05, 20.0, [([1, 2, 3, 4], 3), ([5, 6], 1)], 100, "u", "bf16", "per-example", 1, "linear")
+        self.assertNotEqual(a["dataset_sha256"], b["dataset_sha256"])
+
+    def test_non_finite_negative_and_fractional_records_are_rejected(self):
+        """R6-F4."""
+        import os, json
+        cfg = {"x": 1}
+        path = self._tmp("partial-test4.json")
+        base = {"done": 1, "per_example": [[1.0, 1, 5, 0.5]], "config": cfg}
+        json.dump(base, open(path, "w")); self.assertEqual(m.resume_plan(5, m.load_partial(path, cfg))[0], 1)
+        for bad in ([[float("nan"), 1, 5, 0.5]], [[float("inf"), 1, 5, 0.5]], [[-1.0, 1, 5, 0.5]],
+                    [[1.0, 1.5, 5, 0.5]], [[1.0, 1, 2.5, 0.5]], [[1.0, True, 5, 0.5]], [[1.0, 1, 5, -0.5]]):
+            json.dump(dict(base, per_example=bad), open(path, "w"))
+            with self.assertRaises(ValueError, msg=str(bad)):
+                m.resume_plan(5, m.load_partial(path, cfg))
+        os.remove(path)
+
+
+class MonteCarloStandardError(unittest.TestCase):
+    """R6-F3: the example-cluster SE is the across-example dispersion, NOT the Monte-Carlo
+    error of the estimate on this benchmark. The MC error comes from the per-example sample
+    SDs and is reported separately (se_monte_carlo)."""
+
+    def test_deterministic_estimates_have_zero_mc_error_but_nonzero_cluster_se(self):
+        pairs = [(1.0, 1, 5, 0.0), (3.0, 1, 5, 0.0), (5.0, 1, 5, 0.0), (7.0, 1, 5, 0.0)]
+        r, se_cluster = m.ratio_estimate_and_se(pairs)
+        self.assertEqual(r, 4.0)
+        self.assertAlmostEqual(se_cluster, math.sqrt(20 / 3) / 2, places=12)  # across-example dispersion
+        self.assertEqual(m.ratio_mc_se(pairs, samples=100), 0.0)
+
+    def test_mc_se_from_sample_sds(self):
+        # sd^2 = 9 and 16, samples 100: sqrt(25/100) / 4 tokens = 0.125; 3-field records count as sd 0
+        self.assertAlmostEqual(m.ratio_mc_se([(1.0, 1, 5, 3.0), (2.0, 3, 9, 4.0)], 100), 0.125, places=12)
+        self.assertAlmostEqual(m.ratio_mc_se([(1.0, 1, 5), (2.0, 3, 9)], 100), 0.0, places=12)
+        self.assertTrue(math.isnan(m.ratio_mc_se([(1.0, 0, 0, 1.0)], 100)))
+
 
 class RatioStandardError(unittest.TestCase):
     """R4-F2: the reported NELBO is the token-weighted ratio Σ nb_i / Σ K_i; its standard

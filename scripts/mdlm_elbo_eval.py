@@ -24,15 +24,20 @@ ESTIMATORS (read this before comparing to the v2 numbers)
   variance for bounded mask-pattern CE. Use this for new numbers.
 * capped: the estimator behind the PUBLISHED v2 metric-B numbers
   (reports/elbo-{gated,uniform}.json: t_min=0.05, w_cap=20). It truncates
-  w(t) at 1/t_min. Its bias is LOW and MODEL-DEPENDENT: for a single-token
-  continuation exactly 2.5% of the NELBO; for K tokens the loss sits on sparsely-masked
-  patterns and grows with K (single-mask patterns: 4.9% at K=2, 7.3% at K=3, 21.6% at K=10).
-  It is NOT an upper bound (the v2 paper's 'upper bound' label is an erratum), and the
-  two cells' capped scores are NOT related to their NELBOs by a common factor: no
+  w(t) at 1/t_min. Its bias is LOW and MODEL-DEPENDENT, and it depends on the
+  schedule and on the mask-pattern profile: for a single-token continuation
+  2.500% of the NELBO under the linear schedule and 4.836% under the quadratic; for
+  a two-token continuation 4.92% on single-mask patterns but 0.083% on the
+  fully-masked pattern (linear). On sparsely-masked patterns the loss grows with
+  the continuation length (single-mask: 4.9% at K=2, 7.3% at K=3, 21.6% at K=10);
+  the aggregate depends on how the CE is spread over co-masking patterns. It is
+  NOT an upper bound (the v2 paper's 'upper bound' label is an erratum), NOT a
+  common factor across models or schedules, and NOT schedule-invariant. No
   unconditional bound on the differential bias exists, so a comparison of capped
-  scores does not certify a ranking. The unbiased re-evaluation does.
-  Also not schedule-invariant: under the cap the linear and quadratic schedules
-  target different quantities. Kept ONLY to reproduce the v2 numbers.
+  scores does not certify a ranking; the unbiased re-evaluation (in progress) is
+  what will. Kept ONLY to replay the v2 experiment -- and a replay of the v2
+  REALIZATION additionally needs --time-grid shared-v2 --dtype bf16 (v2 drew one
+  shared grid and ran in bf16; see --time-grid and --dtype).
   See scripts/test_mdlm_elbo_eval.py for the contract.
 
 SCHEDULE INVARIANCE IS A CORRECTNESS CHECK (Sahoo Suppl. E.1.1): the linear
@@ -53,7 +58,10 @@ Usage
     python3 scripts/mdlm_elbo_eval.py \
         --checkpoint artifacts/generated/ablation-gated-bidir-1.5b/checkpoint \
         --label gated --samples 200 --output reports/elbo-gated.json
-    # reproduce a v2 number exactly: add --estimator capped --t-min 0.05 --samples 100
+    # replay the v2 EXPERIMENT (its estimator, its shared time grid, its dtype):
+    #   add --estimator capped --t-min 0.05 --samples 100 --time-grid shared-v2 --dtype bf16
+    # (whether the committed v2 numbers are reproduced to the digit also depends on bf16
+    #  kernel behaviour on your hardware: the bidirectional forward is not kernel-invariant)
 """
 from __future__ import annotations
 
@@ -240,18 +248,38 @@ def resume_plan(n_examples, state):
     if not isinstance(recs, list) or len(recs) > done:
         raise ValueError(f"checkpoint has {len(recs) if isinstance(recs, list) else type(recs).__name__} records for {done} examples done")
     for r in recs:
-        if not (isinstance(r, (list, tuple)) and len(r) == 3 and all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in r)):
+        if not (isinstance(r, (list, tuple)) and len(r) in (3, 4)
+                and all(isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) for x in r)):
             raise ValueError(f"malformed per-example record {r!r}")
-        if not (r[1] >= 1 and r[2] >= 0):
+        if not (r[0] >= 0 and isinstance(r[1], int) and r[1] >= 1 and isinstance(r[2], int) and r[2] >= 0):
+            raise ValueError(f"per-example record out of range {r!r}")
+        if len(r) == 4 and r[3] < 0:
             raise ValueError(f"per-example record out of range {r!r}")
     return done, [list(x) for x in recs]
 
 
+def ratio_mc_se(pairs, samples):
+    """Monte-Carlo SE of the token-weighted ratio on THIS benchmark: the part of the
+    estimate's randomness that comes from the mask/time draws, with the examples fixed.
+
+    Each example's estimate is the mean of `samples` per-sample values whose sample SD is the
+    record's 4th field (absent -> treated as 0); Var(mean_i) = sd_i^2 / samples; the draws are
+    independent across examples, so  SE_MC = sqrt(sum_i sd_i^2 / samples) / sum_i K_i.
+    This is NOT the example-cluster SE: with deterministic per-example estimates it is 0
+    while the cluster SE (across-example dispersion) is not.
+    """
+    tot_k = sum(k for _, k, *_ in pairs)
+    if not tot_k or not samples:
+        return float("nan")
+    return math.sqrt(sum((r[3] if len(r) == 4 else 0.0) ** 2 for r in pairs) / samples) / tot_k
+
+
 def experiment_identity(checkpoint, t_min, w_cap, encoded, samples, estimator, dtype, time_grid, seed, schedule):
     """Everything a resumable checkpoint must agree on. The dataset is fingerprinted by the
-    sha256 of the encoded token ids (not by path or example count: a same-length dataset with
-    different content must not be resumed)."""
-    h = hashlib.sha256(json.dumps([list(map(int, w)) for w, _ in encoded]).encode()).hexdigest()
+    sha256 of the encoded (token ids, context length) pairs -- not by path or example count:
+    a same-length dataset with different content, or the same ids with a different
+    context/continuation boundary, must not be resumed."""
+    h = hashlib.sha256(json.dumps([[list(map(int, w)), int(n)] for w, n in encoded]).encode()).hexdigest()
     return {"checkpoint": checkpoint, "t_min": t_min, "w_cap": w_cap, "dataset_sha256": h,
             "n_examples": len(encoded), "samples": samples, "estimator": estimator, "dtype": dtype,
             "time_grid": time_grid, "seed": seed, "schedule": schedule}
@@ -282,14 +310,15 @@ def estimator_metadata(estimator):
         "estimator_unbiased_for_nelbo": unbiased,
         "estimate_is_a_certified_bound": False,
         "note": (
-            "E[estimate] = NELBO. A finite-sample estimate can fall below the NLL "
-            "(Monte-Carlo error; 'se' is the across-example standard error)."
+            "E[estimate] = NELBO. A finite-sample estimate can fall below the NLL (Monte-Carlo "
+            "error). 'se' is the example-cluster SE (across-example dispersion of the token-weighted "
+            "ratio); 'se_monte_carlo' is the within-example MC error of the ratio on this benchmark."
             if unbiased else
-            "v2 estimator: weight truncated at 1/t_min. Biased LOW by a model-dependent amount "
-            "(exactly 2.5% of the NELBO for single-token continuations, more for longer ones; "
-            "not a common factor across models); NOT an upper bound; NOT schedule-invariant. "
-            "Kept only to replay the v2 experiment (with --time-grid shared-v2); its bias is exactly "
-            "2.5% only for single-token continuations and grows with continuation length."
+            "v2 estimator: weight truncated at 1/t_min. Biased LOW by a model-, schedule- and "
+            "mask-pattern-dependent amount (single token: 2.500% of the NELBO under the linear "
+            "schedule, 4.836% under the quadratic; two tokens: 4.92% on single-mask patterns, "
+            "0.083% on the fully-masked pattern); NOT an upper bound; NOT schedule-invariant. "
+            "Kept only to replay the v2 experiment (with --time-grid shared-v2 --dtype bf16)."
         ),
     }
 
@@ -342,7 +371,8 @@ def elbo_for_example(model, whole_ids, n_ctx, mp_vec, w_vec, seed, ex_idx):
     """Conditional MDLM NELBO of continuation whole_ids[n_ctx:] given context.
 
     One batched forward over the S masked versions of this example.
-    Returns (nelbo_cont, n_cont_tokens, n_masked_total).
+    Returns (nelbo_cont, n_cont_tokens, n_masked_total, sample_sd) -- sample_sd is the SD of
+    the S per-sample values, for the within-example Monte-Carlo error.
     """
     L = len(whole_ids)
     max_length = model._max_length
@@ -354,7 +384,7 @@ def elbo_for_example(model, whole_ids, n_ctx, mp_vec, w_vec, seed, ex_idx):
     cont_positions = list(range(n_ctx, L))
     K = len(cont_positions)
     if K == 0:
-        return (0.0, 0, 0)
+        return (0.0, 0, 0, 0.0)
     cont_ids = [whole_ids[p] for p in cont_positions]
     mask_id, pad_id = model.mask_token_id, model.pad_token_id
     device = model._device
@@ -389,7 +419,8 @@ def elbo_for_example(model, whole_ids, n_ctx, mp_vec, w_vec, seed, ex_idx):
     idx = cont_ids_t.unsqueeze(0).unsqueeze(2).expand(S, K, 1)
     true_logp = gathered.gather(2, idx).squeeze(2)       # [S, K]
     nelbo_per_sample_ = nelbo_per_sample(-true_logp, mbool.to(device), w_vec)
-    return (float(nelbo_per_sample_.mean().item()), K, int(mbool.sum().item()))
+    sd = float(nelbo_per_sample_.std(unbiased=True).item()) if S > 1 else 0.0
+    return (float(nelbo_per_sample_.mean().item()), K, int(mbool.sum().item()), sd)
 
 
 # ----------------------------------------------------------------------- main
@@ -410,8 +441,9 @@ def main():
                          "shared-v2 --dtype bf16) but is biased LOW by a model-dependent amount "
                          "(exactly 2.5% only for single-token continuations) and is NOT an upper bound")
     ap.add_argument("--time-grid", choices=["per-example", "shared-v2"], default="per-example",
-                    help="per-example: stratified grid per example (default; the across-example SE "
-                         "is then the total Monte Carlo error). shared-v2: the ONE shared grid v2 "
+                    help="per-example: stratified grid per example (default: each example owns its grid, "
+                         "so the grid's integration error averages across examples instead of being a "
+                         "common factor). shared-v2: the ONE shared grid v2 "
                          "drew with random.Random(f'{seed}-tgrid') -- replays v2's experiment, "
                          "including its common grid error.")
     ap.add_argument("--seed", type=int, default=1337)
@@ -491,13 +523,13 @@ def main():
             samples = grids[ex_idx]
             mp_vec = torch.tensor([mask_prob(alpha_f, ap_f, oma_f, t) for t in samples])      # [S]
             w_vec = torch.tensor([sample_weight(alpha_f, ap_f, oma_f, t, args.estimator, w_cap) for t in samples])
-            nelbo_cont, K, n_masked = elbo_for_example(model, whole, n_ctx, mp_vec, w_vec, args.seed, ex_idx)
+            nelbo_cont, K, n_masked, sd_i = elbo_for_example(model, whole, n_ctx, mp_vec, w_vec, args.seed, ex_idx)
             tot_nelbo += nelbo_cont
             tot_tokens += K
             tot_masked += n_masked
             if K > 0:
                 per_tok.append(nelbo_cont / K)
-                per_ex.append((nelbo_cont, K, n_masked))
+                per_ex.append((nelbo_cont, K, n_masked, sd_i))
             if args.device.startswith("cuda") and (ex_idx + 1) % 100 == 0:
                 torch.cuda.empty_cache()  # variable-length fp32 batches fragment the caching allocator
             if (ex_idx + 1) % 500 == 0:
@@ -507,12 +539,13 @@ def main():
         if start > 0:
             # per-example records are (NELBO, K, n_masked) in dataset order; recompute the sums
             per_ex = [tuple(x) for x in per_ex]
-            per_tok = [nb / k for nb, k, _ in per_ex]
-            tot_nelbo = sum(nb for nb, _, _ in per_ex)
-            tot_tokens = sum(k for _, k, _ in per_ex)
-            tot_masked = sum(nm for _, _, nm in per_ex)
+            per_tok = [nb / k for nb, k, *_ in per_ex]
+            tot_nelbo = sum(nb for nb, *_ in per_ex)
+            tot_tokens = sum(r[1] for r in per_ex)
+            tot_masked = sum(r[2] for r in per_ex)
         n = max(1, len(per_ex))
         mean_per_tok, se = ratio_estimate_and_se(per_ex)
+        se_mc = ratio_mc_se(per_ex, args.samples)
         if n > 1:
             m = sum(per_tok) / n
             se_unweighted = math.sqrt(sum((x - m) ** 2 for x in per_tok) / (n - 1) / n)
@@ -520,7 +553,10 @@ def main():
             m, se_unweighted = mean_per_tok, float("nan")
         sched_res = {
             "mean_nelbo_per_token": mean_per_tok, "se": se,
-            "se_method": "example-cluster delta-method SE of the token-weighted ratio sum(NELBO_i)/sum(K_i)",
+            "se_method": "example-cluster delta-method SE of the token-weighted ratio sum(NELBO_i)/sum(K_i) "
+                         "(across-example dispersion; not the Monte-Carlo error)",
+            "se_monte_carlo": se_mc,
+            "se_monte_carlo_method": "sqrt(sum_i sd_i^2 / samples) / sum_i K_i: within-example mask/time MC error on this benchmark",
             "unweighted_mean_nelbo_per_token": m, "se_unweighted_mean": se_unweighted,
             "per_example": [list(x) for x in per_ex],
             "bpc": mean_per_tok / LN2, "ppl": math.exp(min(mean_per_tok, 20.0)),
@@ -530,7 +566,7 @@ def main():
         }
         results["schedules"][sched] = sched_res
         ppl_label = "PPL(NELBO estimate)" if is_ub else "PPL(capped; biased low; not a bound)"
-        print(f"[{sched}] per-token NELBO = {mean_per_tok:.4f} (SE {se:.4f})  "
+        print(f"[{sched}] per-token NELBO = {mean_per_tok:.4f} (cluster SE {se:.4f}, MC SE {se_mc:.4f})  "
               f"bpc = {mean_per_tok/LN2:.4f}  {ppl_label} = {math.exp(min(mean_per_tok,20)):.3f}  "
               f"[{time.time()-t0:.0f}s]", flush=True)
 

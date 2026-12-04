@@ -27,19 +27,20 @@ README).
 
 Three properties the capped scores do **not** have:
 
-- **Not a common factor across cells.** The bias is model-dependent (exactly 2.5% of the
-  NELBO for one token; about (mean single-masked CE)/40 per token for longer
-  continuations), so `capped_gated − capped_uniform` is not a fixed multiple of the NELBO
-  gap. A small gap can in principle reverse under the cap.
+- **Not a common factor across cells or schedules.** The bias depends on the model, the
+  schedule and the mask-pattern profile — 2.500% of the NELBO for one token under the
+  linear schedule but 4.836% under the quadratic; 4.92% vs 0.083% on the single- vs
+  fully-masked patterns of a two-token continuation — so `capped_gated − capped_uniform`
+  is not a fixed multiple of the NELBO gap. A small gap can in principle reverse under the cap.
 - **Not schedule-invariant.** Under the cap the linear and quadratic schedules target
   different quantities (0.975 vs 0.952 of the CE for one token), so the invariance figure
   in `elbo-gated.json` compared two differently-biased scores.
-- **Model-dependent.** The cap's loss falls on sparsely-masked patterns and grows with the
-  continuation length (single-mask patterns: 2.5% at one token, 4.9% at two, 7.3% at three,
-  21.6% at ten; fully-masked patterns < 0.1%), and it depends on how each model's
-  cross-entropy is spread over co-masking patterns. It is therefore not a common factor
-  across the two cells and no unconditional bound on the *differential* bias exists: the
-  v2 scores do not by themselves certify the ranking. The ranking is to be settled by the
+- **Model-dependent.** On sparsely-masked patterns the cap's loss grows with the
+  continuation length (single-mask patterns, linear schedule: 2.5% at one token, 4.9% at
+  two, 7.3% at three, 21.6% at ten; fully-masked patterns < 0.1%), and the aggregate depends
+  on how each model's cross-entropy is spread over co-masking patterns. It is therefore not a
+  common factor across the two cells and no unconditional bound on the *differential* bias
+  exists: the v2 scores do not by themselves certify the ranking. The ranking is to be settled by the
   unbiased re-evaluation (`elbo-*-fp32-unbiased.json`, **in progress; not yet in this
   repository**) — until those files land, the ranking is uncertified.
 
@@ -47,7 +48,10 @@ Three properties the capped scores do **not** have:
 records `estimator`, `estimator_unbiased_for_nelbo: true` and
 `estimate_is_a_certified_bound: false` in its output — the *expectation* equals the NELBO
 (which is an upper bound on the NLL); a finite-sample estimate of it can fall below the
-NLL, with Monte-Carlo error reported as `se`. A re-evaluation with it will be added here
+NLL. Its output carries two standard errors that are different quantities: `se` (the
+example-cluster SE of the token-weighted ratio: across-example dispersion) and
+`se_monte_carlo` (the within-example Monte-Carlo error of the ratio on this benchmark).
+A re-evaluation with it will be added here
 alongside these files when it completes; these files stay as the record of what the paper
 reported.
 

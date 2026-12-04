@@ -125,16 +125,18 @@ ablation checkpoints (see *Checkpoints and run records* below):
    NELBO over LAMBADA with paired deterministic masks). Committed results:
    `artifacts/evaluation/elbo-{gated,uniform}.json`. **Estimator note:** those two files
    were produced with the weight-capped estimator (`t_min=0.05`, `w_cap=20`). Its bias is
-   *low* and **model-dependent**: exactly 2.5% of the NELBO for single-token continuations
-   (the dominant LAMBADA case) and larger for longer ones — the cap's loss falls on
-   sparsely-masked patterns, whose mass moves to small `t` as the continuation lengthens
-   (single-mask patterns lose 4.9% at two tokens, 7.3% at three, 21.6% at ten, while fully
-   masked patterns lose < 0.1%). So it is **not an upper bound on the NLL**, contrary to
-   the v2.0.0 paper text; **not a common factor across the two cells** (the loss depends on
-   how each model's cross-entropy is distributed over co-masking patterns — two tokens with
-   single-mask CE 100 and double-mask CE 0.01 lose 4.9%, not 2.5%); and **not
-   schedule-invariant** under the cap (the linear and quadratic schedules target different
-   quantities). No unconditional bound on the *differential* bias exists, so the v2 scores
+   *low* and **model-, schedule- and pattern-dependent**: for a single-token continuation
+   2.500% of the NELBO under the linear schedule and 4.836% under the quadratic; for a
+   two-token continuation 4.92% on single-mask patterns but 0.083% on the fully-masked
+   pattern (linear). On sparsely-masked patterns the loss grows with the continuation
+   length (single-mask: 4.9% at two tokens, 7.3% at three, 21.6% at ten); the aggregate
+   depends on how each model's cross-entropy is spread over co-masking patterns. So it is
+   **not an upper bound on the NLL**, contrary to the v2.0.0 paper text; **not a common
+   factor across the two cells or across schedules** (two tokens with single-mask CE 100 and
+   double-mask CE 0.01 lose 4.9%, not 2.5%; the same single token loses 4.8% under the
+   quadratic schedule, not 2.5%); and **not schedule-invariant** under the cap (the linear
+   and quadratic schedules target different quantities). No unconditional bound on the
+   *differential* bias exists, so the v2 scores
    do not by themselves certify the ranking; the unbiased re-evaluation will (in progress;
    `elbo-*-fp32-unbiased.json` is not yet in this repository — until then the ranking is
    uncertified).
@@ -145,9 +147,13 @@ ablation checkpoints (see *Checkpoints and run records* below):
    5153 examples, so the across-example standard errors omit the time grid's own
    integration error — a common factor of several percent (for seed 1337 the shared linear
    grid puts a constant-CE estimate at 0.940 with the unbiased estimator, 0.967 with the
-   capped one). The evaluator now draws a stratified grid *per example*, so the
-   across-example standard error is the total Monte Carlo error, and it is the SE of the
-   reported token-weighted ratio (v2's was the SE of a different mean, erratum 8). To
+   capped one). The evaluator now draws a stratified grid *per example*, so the grid's
+   error averages across examples instead of being a common factor. Two standard errors
+   are reported, and they are different quantities: `se` is the **example-cluster** SE of
+   the reported token-weighted ratio (across-example dispersion; v2's bootstrap SE was for
+   a different estimand, erratum 8) and `se_monte_carlo` is the **within-example
+   Monte-Carlo error** of the ratio on this benchmark (from the per-sample spread; zero
+   for deterministic estimates, where the cluster SE is not). To
    replay the v2 *experiment* — its estimator *and* its shared grid — pass
    `--estimator capped --t-min 0.05 --samples 100 --time-grid shared-v2 --dtype bf16`.
    That reproduces the capped objective (0.975 × CE for a single token), not necessarily
@@ -201,8 +207,10 @@ next revision. The code and records in this repository are the corrected stateme
    the weight-capped estimator, whose expectation for a single-token continuation is
    0.975 × NLL — below the NLL, hence not a bound. The unbiased estimator now shipped
    as the default estimates a genuine bound; corrected numbers will accompany the
-   revision. The cap's bias is exactly 2.5% of the NELBO for single-token continuations and
-   larger for longer ones, and it is *not* a common factor across the two cells, so the v2
+   revision. The cap's bias depends on the schedule and the mask-pattern profile (2.5% /
+   4.8% for a single token under the linear / quadratic schedule; 4.9% vs 0.08% on the
+   single- vs fully-masked patterns of a two-token continuation), and it is *not* a common
+   factor across the two cells or across schedules, so the v2
    scores do not by themselves certify the ranking — the unbiased re-evaluation (in
    progress) will. The gap and its z-score will shift.
 2. **§3.1 "Checkpoints, configs, and run manifests are committed with the evaluation
@@ -244,7 +252,7 @@ next revision. The code and records in this repository are the corrected stateme
    at 8/16/32 steps and for 16 at 16/32 steps (0.700 at 8 steps); at the sampler's default
    of 64 it is 0.70–0.775 depending on steps, with mean lengths of 13–25 tokens
    (`artifacts/evaluation/generative-grid.json`, from `scripts/generative_grid.py`).
-8. **The standard errors understate the Monte Carlo error.** v2 drew its 100 sampling
+8. **The standard errors do not describe the reported estimate.** v2 drew its 100 sampling
    times once and shared them across all examples, so the per-example bootstrap SEs omit
    the time grid's integration error, which is common to every example. With the v2
    estimator and seed the shared grid shifts a constant-CE estimate by −0.9% (linear) and
@@ -271,6 +279,22 @@ next revision. The code and records in this repository are the corrected stateme
     attention regimes, which the paper does not say. The re-evaluation keeps metric B
     bidirectional (the v2 protocol); a causal-attention NELBO would be a different quantity
     and has not been computed.
+11. **99,999 optimizer steps, not 100,000.** §1 ("a matched 100k-step ablation"), §3.1
+    ("100k steps"; "100{,}000 optimizer steps") and the run descriptions overstate the
+    completed count by one: the trainer caps each of three epochs at 33,333 steps and the
+    scheduler's `_step_count` includes its initialization step
+    (`artifacts/ablation-*/run-provenance.json`, `optimizer_steps_completed: 99999`).
+12. **The NELBO gap's significance and cap-robustness are asserted, not shown.** §5.2
+    defines `z` from "per-example bootstrap standard errors" with |z| ≥ 2 "significant"
+    and the Limitations say of the NELBO numbers "Differences and their significance are
+    valid; ... A variance cap (w ≤ 20) biases absolute NELBO down slightly; the gap is
+    cap-robust." Those standard errors were for a different estimand and omitted the shared
+    time-grid error (erratum 8), so the z-scores are not the uncertainty of the reported
+    numbers; and no bound on the differential cap bias exists (erratum 1), so "cap-robust"
+    is unsupported. (Metric D's caption "differences significant" rests on lm-eval's
+    bootstrap SEs, which have no time grid and are not affected by erratum 8.) The
+    re-evaluation reports the example-cluster and Monte-Carlo standard errors of the ratio
+    and will settle the gap directly.
 
 ## The Finding
 
