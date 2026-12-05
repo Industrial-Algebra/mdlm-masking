@@ -138,9 +138,18 @@ ablation checkpoints (see *Checkpoints and run records* below):
    quadratic schedule, not 2.5%); and **not schedule-invariant** under the cap (the linear
    and quadratic schedules target different quantities). No unconditional bound on the
    *differential* bias exists, so the v2 scores
-   do not by themselves certify the ranking; the unbiased re-evaluation will (in progress;
-   `elbo-*-fp32-unbiased.json` is not yet in this repository — until then the ranking is
-   uncertified).
+   do not by themselves certify the ranking. **The unbiased re-evaluation does** (fp32,
+   per-example stratified grids, 5153 examples, S = 100; `artifacts/evaluation/unbiased/`):
+   gated **3.2932** nats/token (example-cluster SE 0.0391; Monte-Carlo SE 0.0095) against
+   uniform **3.8754** (0.0399; 0.0105) — a gap of **−0.5821, z = −10.4**. The ranking
+   stands; the magnitudes moved. In bf16 the same estimator gives 3.4313 / 4.0575: bf16
+   *inflates* both cells (+0.138 gated, +0.182 uniform) while the cap *deflated* them, so
+   the v2 figure of 3.2995 for the gated cell was two errors partly cancelling. With the
+   unbiased estimator the quadratic schedule gives 3.2687 for gated fp32 — 0.74% below the
+   linear schedule, within 1.7 Monte-Carlo standard errors: the estimator is
+   schedule-invariant as an estimator, and the +4.6% of erratum 8 was the shared grid's
+   quadrature error under the cap. (4.751 / 5.591 bits per token; 0.898 / 1.056 bits per
+   character.)
    `mdlm_elbo_eval.py` now defaults to an unbiased importance-sampled estimator
    (`--estimator unbiased`: `E[estimate] = NELBO`, finite variance). The NELBO is an upper
    bound on the NLL; a finite-sample *estimate* of it is not a certified bound.

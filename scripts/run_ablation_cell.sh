@@ -41,8 +41,8 @@ CELL="${CELL:-both}"
 STEPS="${STEPS:-100000}"
 if [ "${SMOKE:-0}" = "1" ]; then STEPS=3; echo "*** SMOKE MODE: ${STEPS} steps ***"; fi
 case "$CELL" in
-  gated|uniform|both) : ;;
-  *) echo "CELL must be gated|uniform|both (got '$CELL')"; exit 1 ;;
+  gated|uniform|gated-full|both) : ;;
+  *) echo "CELL must be gated|uniform|gated-full|both (got '$CELL')"; exit 1 ;;
 esac
 
 MODEL=Qwen/Qwen2-1.5B-Instruct
