@@ -1,0 +1,3 @@
+{"epoch": 1, "train_mean_loss": 4.407787863879844, "train_steps": 33333, "train_masked_tokens": 954787, "learning_rate": 8.431129830154136e-06}
+{"epoch": 2, "train_mean_loss": 3.1304610845791077, "train_steps": 33333, "train_masked_tokens": 958175, "learning_rate": 3.0195756720995743e-06}
+{"epoch": 3, "train_mean_loss": 3.123980746948583, "train_steps": 33333, "train_masked_tokens": 961422, "learning_rate": 4.0000000000000004e-11}

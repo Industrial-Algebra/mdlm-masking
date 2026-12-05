@@ -1,0 +1,71 @@
+{
+  "record_type": "retrospective-run-provenance",
+  "constructed_utc": "2026-12-03",
+  "why_retrospective": "The matched ablation ran 2026-07-27 before run_ablation_cell.sh wrote ablation-manifest.json (that writer was added afterwards). This record was assembled on 2026-12-03 from artifacts that survived, each cited under 'evidence'. Anything not evidenced is under 'inferred' or 'gaps'; nothing is recalled.",
+  "ablation_cell": "ablation-gated-bidir-1.5b",
+  "only_difference_vs_sibling": "(none; structural-frequency mask gate ON by default)",
+  "base_model": "Qwen/Qwen2-1.5B-Instruct",
+  "attention": "bidirectional",
+  "dataset": {
+    "name": "allenai/c4",
+    "config": "en",
+    "split": "train",
+    "local_file": "examples/datasets/c4-en-1m.jsonl",
+    "regenerate_with": "scripts/make_c4_subset.py",
+    "file_sha256": "sha256:a8c917f3507c6240a70ee63aeff9928391ade0f97b89f1f38245199ea297626c"
+  },
+  "training": {
+    "max_steps": 100000,
+    "optimizer_steps_completed": 99999,
+    "learning_rate": 1e-05,
+    "weight_decay": 0.01,
+    "warmup_steps": 100,
+    "batch_size": 4,
+    "effective_batch": 4,
+    "max_length": 256,
+    "mask_ratio": 0.15,
+    "mask_schedule": "cosine",
+    "seed": 42,
+    "grad_clip_norm": 1.0,
+    "epochs": 3,
+    "final_mean_loss": 3.123980746948583,
+    "best_loss": 3.123980746948583,
+    "trainer_summary_global_steps": 99999,
+    "total_masked_tokens": 2874384
+  },
+  "checkpoint": {
+    "written_utc": "2026-07-27T10:13:12Z",
+    "model_config": {
+      "dtype": "bfloat16",
+      "hidden_size": 1536,
+      "max_position_embeddings": 32768,
+      "model_type": "qwen2",
+      "num_hidden_layers": 28,
+      "vocab_size": 151647
+    },
+    "scheduler": {
+      "total_steps": 100000,
+      "last_epoch": 99999,
+      "_step_count": 100000,
+      "reading": "last_epoch counts scheduler.step() calls = optimizer steps actually taken (verified: a fresh OneCycleLR has last_epoch 0). _step_count includes scheduler initialisation and is NOT a step count. The trainer caps each epoch at max_steps // epochs = 33333 steps, so 3 epochs complete 99,999 steps although the configured budget is 100,000; the OneCycle schedule was therefore stopped one step short of its end."
+    }
+  },
+  "evidence": [
+    "artifacts/generated/ablation-gated-bidir-1.5b/training-config.json (trainer-serialized config; every value under 'training' except the step count)",
+    "artifacts/generated/ablation-gated-bidir-1.5b/training-summary.json (final/best loss, global_steps = 99999, masked-token total)",
+    "artifacts/generated/ablation-gated-bidir-1.5b/training-metrics.jsonl (per-epoch metrics)",
+    "logs/ablation-gated-bidir-1.5b.log in the originating tree (\"loading model 'Qwen/Qwen2-1.5B-Instruct'\", \"loaded 999504 examples\")",
+    "artifacts/generated/ablation-gated-bidir-1.5b/checkpoint/scheduler.pt (last_epoch 99999, _step_count 100000, total_steps 100000)",
+    "artifacts/generated/ablation-gated-bidir-1.5b/checkpoint/config.json (architecture)",
+    "scripts/mdlm_trainer.py lines 758/809 (per-epoch cap max_steps // epochs; outer break never reached)"
+  ],
+  "inferred": [
+    "Execution host: the training log for this cell exists in the originating tree on great-attractor, the only host evidence; consistent with the launch script's documented topology, not an execution record."
+  ],
+  "gaps": [
+    "No ablation-manifest.json (writer post-dates the run).",
+    "Training log does not echo the command line.",
+    "Gate state is not serialized in any training-time artifact (the trainer did not record it). It is established by the launch contract, not by a run record: scripts/run_ablation_cell.sh passes --no-bayesian-mask for the uniform cell and nothing for the gated cell; the gate has been ON by default since the flag was introduced (Quantizon d5fb59d, 2026-05-27); the launch script (cf19645, 2026-07-26) landed the day before the checkpoints were written. The two cells' results differ (the paper's subject), which corroborates that the gate differed, but is not a record of the flag itself.",
+    "training-summary.json's registered_artifact.manifest_path is an absolute path in the originating lab tree (kept verbatim; the referenced manifest is not part of this release)."
+  ]
+}

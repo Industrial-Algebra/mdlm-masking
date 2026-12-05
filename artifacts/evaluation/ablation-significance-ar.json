@@ -1,0 +1,94 @@
+{
+  "scoring": "ar",
+  "rows": [
+    {
+      "task": "arc_challenge",
+      "metric": "acc",
+      "gated": 0.363481228668942,
+      "gated_se": 0.014056207319068465,
+      "uniform": 0.35580204778157,
+      "uniform_se": 0.01399057113791884,
+      "diff": 0.007679180887372017,
+      "z": 0.3872092488987032,
+      "within_noise": true
+    },
+    {
+      "task": "arc_challenge",
+      "metric": "acc_norm",
+      "gated": 0.3924914675767918,
+      "gated_se": 0.014269634635670669,
+      "uniform": 0.3967576791808874,
+      "uniform_se": 0.014296513020180628,
+      "diff": -0.004266211604095571,
+      "z": -0.21120564496203723,
+      "within_noise": true
+    },
+    {
+      "task": "hellaswag",
+      "metric": "acc",
+      "gated": 0.49283011352320255,
+      "gated_se": 0.004989268362968697,
+      "uniform": 0.48914558852818163,
+      "uniform_se": 0.004988605498273908,
+      "diff": 0.0036845249950209213,
+      "z": 0.5222260052417471,
+      "within_noise": true
+    },
+    {
+      "task": "hellaswag",
+      "metric": "acc_norm",
+      "gated": 0.6522605058753237,
+      "gated_se": 0.004752794829825075,
+      "uniform": 0.6559450308703445,
+      "uniform_se": 0.004740882120999777,
+      "diff": -0.0036845249950208103,
+      "z": -0.5488601669973497,
+      "within_noise": true
+    },
+    {
+      "task": "winogrande",
+      "metric": "acc",
+      "gated": 0.6550907655880032,
+      "gated_se": 0.01335937980503361,
+      "uniform": 0.6582478295185478,
+      "uniform_se": 0.013330103018622926,
+      "diff": -0.0031570639305446013,
+      "z": -0.167285367467728,
+      "within_noise": true
+    },
+    {
+      "task": "lambada_standard",
+      "metric": "acc",
+      "gated": 0.5895594799146129,
+      "gated_se": 0.006853319847090069,
+      "uniform": 0.5361925092179313,
+      "uniform_se": 0.006947704252914667,
+      "diff": 0.053366970696681615,
+      "z": 5.468473085389564,
+      "within_noise": false
+    },
+    {
+      "task": "lambada_standard",
+      "metric": "perplexity",
+      "gated": 6.830423125896061,
+      "gated_se": 0.18266088874135927,
+      "uniform": 8.206123716002075,
+      "uniform_se": 0.21896051332192198,
+      "diff": -1.375700590106014,
+      "z": -4.824534285341389,
+      "within_noise": false
+    },
+    {
+      "task": "mmlu",
+      "metric": "acc",
+      "gated": 0.5551203532260361,
+      "gated_se": 0.004008272579476981,
+      "uniform": 0.5587523144851161,
+      "uniform_se": 0.004015459346660594,
+      "diff": -0.003631961259079941,
+      "z": -0.6401468615278704,
+      "within_noise": true
+    }
+  ],
+  "convention": "|z| < 2 => within noise; |z| >= 2 => significant"
+}

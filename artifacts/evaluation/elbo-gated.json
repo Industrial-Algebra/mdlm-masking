@@ -1,0 +1,39 @@
+{
+  "checkpoint": "artifacts/generated/ablation-gated-bidir-1.5b/checkpoint",
+  "label": "gated",
+  "samples": 100,
+  "t_min": 0.05,
+  "w_cap": 20.0,
+  "seed": 1337,
+  "n_examples": 5153,
+  "schedules": {
+    "linear": {
+      "mean_nelbo_per_token": 3.2995198318411325,
+      "se": 0.041768055524087154,
+      "bpc": 4.760200898711989,
+      "ppl": 27.099623419809927,
+      "mean_nelbo_per_example": 4.1594567878206865,
+      "total_tokens": 6496,
+      "total_masked": 305424,
+      "mean_continuation_tokens": 1.2606248787114303,
+      "elapsed_sec": 3568.3341751098633
+    },
+    "quad": {
+      "mean_nelbo_per_token": 3.439375374184963,
+      "se": 0.04326829373561235,
+      "bpc": 4.961969796092269,
+      "ppl": 31.16748407178993,
+      "mean_nelbo_per_example": 4.335762163925,
+      "total_tokens": 6496,
+      "total_masked": 414733,
+      "mean_continuation_tokens": 1.2606248787114303,
+      "elapsed_sec": 3555.3786470890045
+    }
+  },
+  "schedule_invariance": {
+    "linear": 3.2995198318411325,
+    "quad": 3.439375374184963,
+    "rel_disagreement": 0.040663064402201944,
+    "ok": true
+  }
+}

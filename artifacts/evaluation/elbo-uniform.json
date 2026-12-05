@@ -1,0 +1,22 @@
+{
+  "checkpoint": "artifacts/generated/ablation-uniform-bidir-1.5b/checkpoint",
+  "label": "uniform",
+  "samples": 100,
+  "t_min": 0.05,
+  "w_cap": 20.0,
+  "seed": 1337,
+  "n_examples": 5153,
+  "schedules": {
+    "linear": {
+      "mean_nelbo_per_token": 3.909180019503523,
+      "se": 0.04347736672679524,
+      "bpc": 5.639754628079954,
+      "ppl": 49.858052576640475,
+      "mean_nelbo_per_example": 4.928009587947775,
+      "total_tokens": 6496,
+      "total_masked": 305424,
+      "mean_continuation_tokens": 1.2606248787114303,
+      "elapsed_sec": 3593.5193004608154
+    }
+  }
+}

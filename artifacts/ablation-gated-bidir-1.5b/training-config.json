@@ -1,0 +1,18 @@
+{
+  "model": "Qwen/Qwen2-1.5B-Instruct",
+  "dataset_name": "allenai/c4",
+  "dataset_config": "en",
+  "dataset_split": "train",
+  "epochs": 3,
+  "batch_size": 4,
+  "mask_ratio": 0.15,
+  "mask_schedule": "cosine",
+  "max_length": 256,
+  "learning_rate": 1e-05,
+  "weight_decay": 0.01,
+  "grad_clip_norm": 1.0,
+  "warmup_steps": 100,
+  "max_steps": 100000,
+  "seed": 42,
+  "output_dir": "artifacts/generated/ablation-gated-bidir-1.5b"
+}

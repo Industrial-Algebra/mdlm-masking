@@ -1,3 +1,9 @@
+> **SUPERSEDED (v1-era, 2026-06-30 spawn).** This document predates the v2
+> evidence revision (2026-11-25, Zenodo v2.0.0). Its "Min-Based Bayesian
+> Gating" framing and tropical-semiring narrative were retired with the
+> de-brand: the method is the structural-frequency product gate (see
+> docs/paper.tex §2). Retained for provenance, not as method documentation.
+
 # Min-based Bayesian Token Masking for Absorbing-State Diffusion Language Models
 
 ## 1. Problem

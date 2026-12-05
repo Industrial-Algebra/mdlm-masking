@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "artifact_id": "artifact.qwen-qwen2-1-5b-instruct.mdlm-phase2",
+  "driver_mode": "trainer",
+  "evaluation_interface": {
+    "profile": "mdlm_checkpoint",
+    "checkpoint_dir": "artifacts/generated/ablation-gated-bidir-1.5b/checkpoint",
+    "sampling_backend": "mdlm_sampler",
+    "notes": [
+      "MDLM absorbing-state diffusion fine-tuning checkpoint.",
+      "Sampling uses iterative unmasking via scripts/mdlm_sampler.py.",
+      "This is a causal LM fine-tuned for bidirectional masked-token prediction."
+    ]
+  },
+  "lineage": {
+    "base_model": "Qwen/Qwen2-1.5B-Instruct",
+    "operation": "mdlm_fine_tuning"
+  }
+}

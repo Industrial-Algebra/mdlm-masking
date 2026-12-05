@@ -15,12 +15,16 @@ on:
         required: true
         type: number
 
+permissions:
+  contents: read
+  pull-requests: read  # private-repo review reads (mirrors Quantizon 55d8e0c)
+
 jobs:
   ingest:
     uses: Industrial-Algebra/IA-ci/.github/workflows/review-ingest.yml@main
     with:
       repo_name: mdlm-masking
-      wall: ns_ia_shared
+      wall: ns_ia_review
       pr_number: ${{ inputs.pr_number || github.event.pull_request.number }}
     secrets:
       IJIMA_REVIEW_INGEST_TOKEN: ${{ secrets.IJIMA_REVIEW_INGEST_TOKEN }}

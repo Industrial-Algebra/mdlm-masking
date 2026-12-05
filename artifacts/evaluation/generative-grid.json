@@ -1,0 +1,96 @@
+{
+ "generated": "2026-12-03T22:31:28+00:00",
+ "prompts": "examples/datasets/eval/factual-gold.jsonl",
+ "gated/bf16": {
+  "max-new-tokens=3,num-steps=8": {
+   "gold_match": 0.95,
+   "collapse": 0.025,
+   "other": 0.025,
+   "mean_tokens": 2.375
+  },
+  "max-new-tokens=3,num-steps=16": {
+   "gold_match": 0.95,
+   "collapse": 0.025,
+   "other": 0.025,
+   "mean_tokens": 2.375
+  },
+  "max-new-tokens=3,num-steps=32": {
+   "gold_match": 0.95,
+   "collapse": 0.025,
+   "other": 0.025,
+   "mean_tokens": 2.375
+  },
+  "max-new-tokens=4,num-steps=8": {
+   "gold_match": 0.95,
+   "collapse": 0.025,
+   "other": 0.025,
+   "mean_tokens": 2.625
+  },
+  "max-new-tokens=4,num-steps=16": {
+   "gold_match": 0.95,
+   "collapse": 0.025,
+   "other": 0.025,
+   "mean_tokens": 2.625
+  },
+  "max-new-tokens=4,num-steps=32": {
+   "gold_match": 0.95,
+   "collapse": 0.025,
+   "other": 0.025,
+   "mean_tokens": 2.625
+  },
+  "max-new-tokens=8,num-steps=8": {
+   "gold_match": 0.95,
+   "collapse": 0.025,
+   "other": 0.025,
+   "mean_tokens": 3.2
+  },
+  "max-new-tokens=8,num-steps=16": {
+   "gold_match": 0.95,
+   "collapse": 0.025,
+   "other": 0.025,
+   "mean_tokens": 3.2
+  },
+  "max-new-tokens=8,num-steps=32": {
+   "gold_match": 0.95,
+   "collapse": 0.025,
+   "other": 0.025,
+   "mean_tokens": 3.2
+  },
+  "max-new-tokens=16,num-steps=8": {
+   "gold_match": 0.7,
+   "collapse": 0.025,
+   "other": 0.275,
+   "mean_tokens": 5.95
+  },
+  "max-new-tokens=16,num-steps=16": {
+   "gold_match": 0.95,
+   "collapse": 0.025,
+   "other": 0.025,
+   "mean_tokens": 3.5
+  },
+  "max-new-tokens=16,num-steps=32": {
+   "gold_match": 0.95,
+   "collapse": 0.025,
+   "other": 0.025,
+   "mean_tokens": 3.5
+  },
+  "max-new-tokens=64,num-steps=8": {
+   "gold_match": 0.7,
+   "collapse": 0.025,
+   "other": 0.275,
+   "mean_tokens": 14.8
+  },
+  "max-new-tokens=64,num-steps=16": {
+   "gold_match": 0.725,
+   "collapse": 0.025,
+   "other": 0.25,
+   "mean_tokens": 25.3
+  },
+  "max-new-tokens=64,num-steps=32": {
+   "gold_match": 0.775,
+   "collapse": 0.025,
+   "other": 0.2,
+   "mean_tokens": 12.95
+  }
+ }
+}

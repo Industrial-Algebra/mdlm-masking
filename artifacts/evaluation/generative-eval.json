@@ -1,0 +1,91 @@
+{
+  "prompts_file": "/home/lucien/working/industrial-algebra/Quantizon/examples/datasets/eval/factual-gold.jsonl",
+  "n_prompts": 40,
+  "judge": "Qwen/Qwen2-1.5B-Instruct",
+  "gated": {
+    "n": 40,
+    "gold_match": 0.95,
+    "collapse": 0.025,
+    "other": 0.025,
+    "by_category": {
+      "capital": {
+        "match": 0.9166666666666666,
+        "n": 12
+      },
+      "chemistry": {
+        "match": 1.0,
+        "n": 7
+      },
+      "astronomy": {
+        "match": 1.0,
+        "n": 6
+      },
+      "currency": {
+        "match": 1.0,
+        "n": 5
+      },
+      "geography": {
+        "match": 1.0,
+        "n": 5
+      },
+      "language": {
+        "match": 1.0,
+        "n": 1
+      },
+      "arts": {
+        "match": 1.0,
+        "n": 3
+      },
+      "science": {
+        "match": 0.0,
+        "n": 1
+      }
+    },
+    "mean_tokens": 3.475,
+    "oracle_ppl": 26.678916074682334,
+    "mean_latency_ms": 82.14601021609269
+  },
+  "uniform": {
+    "n": 40,
+    "gold_match": 0.125,
+    "collapse": 0.825,
+    "other": 0.05,
+    "by_category": {
+      "capital": {
+        "match": 0.0,
+        "n": 12
+      },
+      "chemistry": {
+        "match": 0.14285714285714285,
+        "n": 7
+      },
+      "astronomy": {
+        "match": 0.3333333333333333,
+        "n": 6
+      },
+      "currency": {
+        "match": 0.0,
+        "n": 5
+      },
+      "geography": {
+        "match": 0.2,
+        "n": 5
+      },
+      "language": {
+        "match": 1.0,
+        "n": 1
+      },
+      "arts": {
+        "match": 0.0,
+        "n": 3
+      },
+      "science": {
+        "match": 0.0,
+        "n": 1
+      }
+    },
+    "mean_tokens": 1.375,
+    "oracle_ppl": 635.8158020789372,
+    "mean_latency_ms": 41.46449436084367
+  }
+}
